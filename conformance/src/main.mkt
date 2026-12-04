@@ -1,0 +1,91 @@
+fn report(p: &handshake_config::Admission)
+    uses io
+{
+    if !handshake_config::valid(&p) {
+        print_str("refused");
+        println();
+        return;
+    }
+    let values = [
+        p.memory_kib as u64,
+        p.time_cost as u64,
+        p.lanes as u64,
+        p.difficulty as u64,
+        p.max_future_skew_secs,
+        p.min_ticket_ttl_secs,
+        p.ticket_ttl_secs,
+        p.outbound_mint_capacity as u64,
+        p.inbound_verify_capacity as u64,
+        p.revocation_store_capacity,
+        p.revocation_store_ttl_secs,
+    ];
+    let mut i: usize = 0;
+    while i < values.len()
+        decreases values.len() - i
+    {
+        if i != 0 {
+            print_str(" ");
+        }
+        print_uint(values[i]);
+        i += 1;
+    }
+    println();
+}
+
+fn main() -> u8
+    uses io
+{
+    let p = handshake_config::defaults();
+    report(&p);
+    let mut i: usize = 0;
+    while i < 65536
+        decreases 65536 - i
+    {
+        match read_byte() {
+            None => {
+                return 0;
+            },
+            Some(tag) => {
+                if tag != 1 {
+                    return 1;
+                }
+            }
+        }
+        let mut values = [0u64; 11];
+        let mut field: usize = 0;
+        while field < values.len()
+            decreases values.len() - field
+        {
+            let mut byte: usize = 0;
+            while byte < 8
+                decreases 8 - byte
+            {
+                let part = match read_byte() {
+                    Some(v) => v,
+                    None => {
+                        return 1;
+                    }
+                };
+                values[field] |= (part as u64) << ((byte * 8) as u32);
+                byte += 1;
+            }
+            field += 1;
+        }
+        let policy = handshake_config::Admission {
+            memory_kib: values[0] as u32,
+            time_cost: values[1] as u32,
+            lanes: values[2] as u32,
+            difficulty: values[3] as u16,
+            max_future_skew_secs: values[4],
+            min_ticket_ttl_secs: values[5],
+            ticket_ttl_secs: values[6],
+            outbound_mint_capacity: values[7] as usize,
+            inbound_verify_capacity: values[8] as usize,
+            revocation_store_capacity: values[9],
+            revocation_store_ttl_secs: values[10],
+        };
+        report(&policy);
+        i += 1;
+    }
+    2
+}

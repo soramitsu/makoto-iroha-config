@@ -1,0 +1,23 @@
+/// Numeric configuration of the mandatory SoraNet admission puzzle and ticket store.
+#[derive(Copy)]
+pub struct Admission {
+    pub memory_kib: u32,
+    pub time_cost: u32,
+    pub lanes: u32,
+    pub difficulty: u16,
+    pub max_future_skew_secs: u64,
+    pub min_ticket_ttl_secs: u64,
+    pub ticket_ttl_secs: u64,
+    pub outbound_mint_capacity: usize,
+    pub inbound_verify_capacity: usize,
+    pub revocation_store_capacity: u64,
+    pub revocation_store_ttl_secs: u64,
+}
+/// Defaults used when the operator omits these numeric fields.
+pub fn defaults() -> Admission;
+/// Check the puzzle work factors accepted by the Rust node configuration.
+pub fn puzzle(memory_kib: u32, time_cost: u32, lanes: u32, difficulty: u16) -> bool;
+/// Validate a ticket minting window against the relay's allowed future clock skew.
+pub fn ticket_window(skew: u64, minimum: u64, lifetime: u64) -> bool;
+/// Validate the numeric fields of network.soranet_handshake.pow and its puzzle table.
+pub fn valid(policy: &Admission) -> bool;

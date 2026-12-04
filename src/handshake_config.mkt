@@ -1,0 +1,108 @@
+pub fn defaults() -> Admission {
+    Admission {
+        memory_kib: 65536,
+        time_cost: 2,
+        lanes: 1,
+        difficulty: 6,
+        max_future_skew_secs: 300,
+        min_ticket_ttl_secs: 30,
+        ticket_ttl_secs: 300,
+        outbound_mint_capacity: 3,
+        inbound_verify_capacity: 3,
+        revocation_store_capacity: 8192,
+        revocation_store_ttl_secs: 900,
+    }
+}
+
+pub fn puzzle(memory_kib: u32, time_cost: u32, lanes: u32, difficulty: u16) -> bool {
+    memory_kib >= 4096
+        && memory_kib <= 131072
+        && time_cost > 0
+        && time_cost <= 8
+        && lanes > 0
+        && lanes <= 16
+        && difficulty > 0
+        && difficulty <= 32
+}
+
+pub fn ticket_window(skew: u64, minimum: u64, lifetime: u64) -> bool {
+    minimum > 0 && minimum < lifetime && lifetime <= skew
+}
+
+pub fn valid(policy: &Admission) -> bool {
+    puzzle(policy.memory_kib, policy.time_cost, policy.lanes, policy.difficulty)
+        && ticket_window(
+            policy.max_future_skew_secs,
+            policy.min_ticket_ttl_secs,
+            policy.ticket_ttl_secs,
+        )
+        && policy.outbound_mint_capacity > 0
+        && policy.outbound_mint_capacity <= 8
+        && policy.inbound_verify_capacity > 0
+        && policy.inbound_verify_capacity <= 8
+        && policy.revocation_store_capacity > 0
+        && policy.revocation_store_capacity <= 65536
+        && policy.revocation_store_ttl_secs >= policy.max_future_skew_secs
+}
+
+#[test]
+fn default_policy_agrees_with_the_node() {
+    let p = defaults();
+    assert p.memory_kib == 65536 && p.time_cost == 2 && p.lanes == 1 && p.difficulty == 6;
+    assert p.max_future_skew_secs == 300 && p.min_ticket_ttl_secs == 30 && p.ticket_ttl_secs == 300;
+    assert p.outbound_mint_capacity == 3 && p.inbound_verify_capacity == 3;
+    let accepted = valid(&p);
+    assert p.revocation_store_capacity == 8192 && p.revocation_store_ttl_secs == 900 && accepted;
+}
+
+#[test]
+fn puzzle_includes_both_resource_limits() {
+    let bounds = puzzle(4096, 1, 1, 1) && puzzle(131072, 8, 16, 32);
+    assert bounds;
+    let memory_and_rounds = !puzzle(4095, 1, 1, 1)
+        && !puzzle(131073, 1, 1, 1)
+        && !puzzle(4096, 9, 1, 1);
+    assert memory_and_rounds;
+    let rounds_and_lanes = !puzzle(4096, 0, 1, 1)
+        && !puzzle(4096, 1, 0, 1)
+        && !puzzle(4096, 1, 17, 1);
+    assert rounds_and_lanes;
+    let difficulty = !puzzle(4096, 1, 1, 0) && !puzzle(4096, 1, 1, 33);
+    assert difficulty;
+}
+
+#[test]
+fn a_ticket_must_outlive_the_minimum_and_fit_the_skew() {
+    let inside = ticket_window(2, 1, 2) && ticket_window(u64::MAX, u64::MAX - 1, u64::MAX);
+    assert inside;
+    let outside = !ticket_window(300, 0, 300)
+        && !ticket_window(300, 30, 30)
+        && !ticket_window(300, 30, 301);
+    assert outside;
+}
+
+#[test]
+fn capacity_limits_and_revocation_coverage() {
+    let mut p = defaults();
+    p.outbound_mint_capacity = 8;
+    p.inbound_verify_capacity = 1;
+    p.revocation_store_capacity = 65536;
+    p.revocation_store_ttl_secs = 300;
+    let ok = valid(&p);
+    assert ok;
+    p.revocation_store_ttl_secs = 299;
+    let short_lived = valid(&p);
+    assert !short_lived;
+    p.revocation_store_ttl_secs = 900;
+    p.revocation_store_capacity = 65537;
+    let too_large = valid(&p);
+    assert !too_large;
+    p.revocation_store_capacity = 1;
+    p.inbound_verify_capacity = 0;
+    let no_slots = valid(&p);
+    assert !no_slots;
+    p.inbound_verify_capacity = 8;
+    p.outbound_mint_capacity = 9;
+    let too_many_slots = valid(&p);
+    assert !too_many_slots;
+}
