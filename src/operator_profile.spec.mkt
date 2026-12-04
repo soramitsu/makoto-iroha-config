@@ -22,3 +22,36 @@ pub struct Bootstrap {
 /// Read a custom observer-role node configuration and select its trusted source by exact public key.
 pub fn read(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<Bootstrap>
     uses io;
+
+/// Which local inputs still need a consensus-policy encoder.
+pub enum PolicyIssue {
+    Known,
+    Catalog,
+    Registry,
+    Compliance,
+    Crypto,
+    Staking,
+    Routing,
+    Governance,
+    Fusion,
+    Autoscale,
+    Commit,
+    Availability,
+    Endorsement,
+    SharedLeases,
+    Settings,
+    Axt,
+    Address,
+}
+/// Local transport and monetary routing inputs read from the same source graph.
+#[derive(Copy)]
+pub struct PolicyBootstrap {
+    pub node: Bootstrap,
+    pub discriminant: u16,
+    pub policy: nexus_baseline::Policy,
+    pub issue: PolicyIssue,
+}
+/// Read public operator settings, Global policy defaults and AXT overrides.
+/// An unsupported policy selection retains a precise reason in the result.
+pub fn read_policy(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<PolicyBootstrap>
+    uses io;

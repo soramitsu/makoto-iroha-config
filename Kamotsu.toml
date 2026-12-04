@@ -7,9 +7,10 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["handshake_config", "operator_profile"]
+modules = ["handshake_config", "nexus_baseline", "operator_profile"]
 
 [dependencies]
+blake2 = { path = "../blake2" }
 blst = { path = "../blst" }
 curve25519_dalek = { path = "../curve25519_dalek" }
 iroha_config_base = { path = "../iroha_config_base" }

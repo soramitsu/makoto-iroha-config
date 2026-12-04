@@ -1,0 +1,223 @@
+use payload::Layout;
+// Canonical outer fields of the stock configured baseline. The Rust conformance
+// driver regenerates these fields with the real catalog and manifest registry.
+
+struct Digest {
+    state: blake2::Stream,
+    valid: bool,
+}
+fn add_range(h: &mut Digest, bytes: &[u8], start: usize, end: usize) {
+    let wrote = blake2::update(&mut h.state, &bytes, start, end);
+    h.valid = h.valid && wrote;
+}
+fn add(h: &mut Digest, bytes: &[u8]) {
+    let length = bytes.len();
+    add_range(&mut h, &bytes, 0, length);
+}
+fn marked(domain: &[u8], projection: &[u8]) -> [u8; 32] {
+    let mut h = Digest { state: blake2::start(), valid: true };
+    add(&mut h, &domain);
+    add(&mut h, &projection);
+    assert h.valid;
+    let mut bytes = blake2::finish(&h.state);
+    bytes[31] |= 1;
+    bytes
+}
+fn catalog_field() -> [u8; 33] {
+    let domain = b"iroha:nexus:configured-lane-catalog:v1\x00";
+    // The stock configured catalog contains one default lane in data space zero.
+    // This is LaneCatalog::consensus_projection().encode(), including its policies.
+    let projection = b"\x04\x01\x00\x00\x00\x54\x01\x00\x00\x00\x00\x00\x00\x00\x4b\x02\x01\x00\x05\x04\x00\x00\x00\x00\x08\x07\x64\x65\x66\x61\x75\x6c\x74\x05\x04\x00\x00\x00\x00\x09\x08\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
+    let hash = marked(&domain, &projection);
+    let mut field = [0u8; 33];
+    field[0] = 32;
+    let mut i: usize = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        field[i + 1] = hash[i];
+        i += 1;
+    }
+    field
+}
+fn manifest_field() -> [u8; 67] {
+    let domain = b"iroha:nexus:lane-manifest-source-set:v1\x00";
+    // Release version one, an empty vector of sources and no governance overlay.
+    let projection = b"\x01\x01\x08\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00";
+    let hash = marked(&domain, &projection);
+    let mut field = [0u8; 67];
+    // The optional [u8;32] encodes the compact length of each array element.
+    field[0] = 66;
+    field[1] = 1;
+    field[2] = 64;
+    let mut i: usize = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        field[3 + 2 * i] = 1;
+        field[4 + 2 * i] = hash[i];
+        i += 1;
+    }
+    field
+}
+pub fn defaults() -> Policy {
+    Policy {
+        slot_ms: 1,
+        max_clock_skew_ms: 0,
+        proof_cache_ttl_slots: 1,
+        replay_retention_slots: 128,
+        compliance_audit_only: true,
+    }
+}
+pub fn valid(policy: Policy) -> bool {
+    policy.slot_ms >= 1
+        && policy.slot_ms <= 600000
+        && policy.max_clock_skew_ms <= 60000
+        && policy.max_clock_skew_ms <= policy.slot_ms
+        && policy.proof_cache_ttl_slots >= 1
+        && policy.proof_cache_ttl_slots <= 64
+        && policy.replay_retention_slots >= 1
+        && policy.replay_retention_slots <= 4096
+}
+fn axt_field(policy: Policy) -> [u8; 37] {
+    let mut bytes = [0u8; 37];
+    bytes[0] = 36;
+    let fields = [
+        policy.slot_ms,
+        policy.max_clock_skew_ms,
+        policy.proof_cache_ttl_slots,
+        policy.replay_retention_slots,
+    ];
+    let mut i: usize = 0;
+    while i < 4
+        decreases 4 - i
+    {
+        let at = 1 + 9 * i;
+        bytes[at] = 8;
+        let next = payload::write_word(&mut bytes, at + 1, 8, fields[i]);
+        let expected: usize = at + 9;
+        assert next == Some(expected);
+        i += 1;
+    }
+    bytes
+}
+pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]> {
+    if !valid(policy) || body.start >= body.end || body.end > fee.len() {
+        return None;
+    }
+    let size = body.end - body.start;
+    let mut sizes = [0u8; 21];
+    // Option<PayloadRef<RootFeePolicy>> uses the compact field length, the
+    // Some tag and the compact length of the unframed RootFeePolicy value.
+    let mut inner = [0u8; 10];
+    let inner_length = payload::write_length(&mut inner, 0, Layout::Compact, size as u64);
+    let n = match inner_length {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if size > usize::MAX - n - 1 {
+        return None;
+    }
+    let total = 1 + n + size;
+    let outer_length = payload::write_length(&mut sizes, 0, Layout::Compact, total as u64);
+    let p = match outer_length {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    sizes[p] = 1;
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        sizes[p + 1 + i] = inner[i];
+        i += 1;
+    }
+    let mut hash = Digest { state: blake2::start(), valid: true };
+    let domain = b"iroha:nexus:consensus-policy:v1\x00";
+    add(&mut hash, &domain);
+    let version = b"\x01\x01";
+    add(&mut hash, &version);
+    let configured_lane_catalog_hash = catalog_field();
+    add(&mut hash, &configured_lane_catalog_hash);
+    let dataspaces = b"\x22\x01\x00\x00\x00\x00\x00\x00\x00\x19\x08\x00\x00\x00\x00\x00\x00\x00\x00\x0a\x09\x75\x6e\x69\x76\x65\x72\x73\x61\x6c\x04\x01\x00\x00\x00";
+    add(&mut hash, &dataspaces);
+    let dataspace_fee_sponsor_program_ids = b"\x08\x00\x00\x00\x00\x00\x00\x00\x00";
+    add(&mut hash, &dataspace_fee_sponsor_program_ids);
+    let routing = b"\x17\x04\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
+    add(&mut hash, &routing);
+    let staking = b"\x09\x01\x00\x01\x01\x04\x20\x00\x00\x00";
+    add(&mut hash, &staking);
+    add_range(&mut hash, &sizes, 0, p + 1 + n);
+    add_range(&mut hash, &fee, body.start, body.end);
+    let hf_shared_leases = b"\x0f\x0e\x08\x05\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00";
+    add(&mut hash, &hf_shared_leases);
+    let uploaded_models = b"\x0e\x08\x00\x00\x00\x00\x10\x00\x00\x00\x04\x00\x40\x00\x00";
+    add(&mut hash, &uploaded_models);
+    let endorsement = b"\x0c\x08\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00";
+    add(&mut hash, &endorsement);
+    let axt = axt_field(policy);
+    add(&mut hash, &axt);
+    let atomic_private_settlement = b"\x88\x01\x02\x01\x00\x02\xff\x00\x08\x20\x1c\x00\x00\x00\x00\x00\x00\x08\xb0\x04\x00\x00\x00\x00\x00\x00\x08\xb0\x04\x00\x00\x00\x00\x00\x00\x08\xb0\x04\x00\x00\x00\x00\x00\x00\x1c\x04\x00\x00\x00\x00\x00\x00\x00\x04\x00\x10\x00\x00\x04\x00\x40\x00\x00\x04\x00\x00\x01\x00\x04\x00\x00\x04\x00\x08\x00\x00\x80\x00\x00\x00\x00\x00\x08\x00\x00\x10\x00\x00\x00\x00\x00\x08\x00\x00\x40\x00\x00\x00\x00\x00\x08\x40\x42\x0f\x00\x00\x00\x00\x00\x04\x00\x01\x00\x00\x08\x00\x00\x00\xc0\x00\x00\x00\x00\x02\x01\x00\x0b\x01\x00\x00\x00\x00\x00\x00\x00\x02\x01\x00";
+    add(&mut hash, &atomic_private_settlement);
+    let governance = b"\x0b\x01\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
+    add(&mut hash, &governance);
+    let compliance_enabled = b"\x01\x00";
+    add(&mut hash, &compliance_enabled);
+    let compliance_audit_only = [1u8, if policy.compliance_audit_only { 1u8 } else { 0u8 }];
+    add(&mut hash, &compliance_audit_only);
+    let compliance_policy_digest = b"\x01\x00";
+    add(&mut hash, &compliance_policy_digest);
+    let lane_manifest_policy_digest = manifest_field();
+    add(&mut hash, &lane_manifest_policy_digest);
+    let fusion = b"\x10\x04\xa0\x0f\x00\x00\x04\x70\x17\x00\x00\x02\x02\x00\x02\x10\x00";
+    add(&mut hash, &fusion);
+    let autoscale = b"\x47\x01\x00\x04\x01\x00\x00\x00\x04\x08\x00\x00\x00\x08\xe8\x03\x00\x00\x00\x00\x00\x00\x08\x33\x33\x33\x33\x33\x33\xf3\x3f\x08\x9a\x99\x99\x99\x99\x99\xe9\x3f\x08\x33\x33\x33\x33\x33\x33\xeb\x3f\x08\x9a\x99\x99\x99\x99\x99\xd9\x3f\x02\x20\x00\x02\x60\x00\x02\x40\x00\x04\x32\x00\x00\x00";
+    add(&mut hash, &autoscale);
+    let commit_window_slots = b"\x02\x02\x00";
+    add(&mut hash, &commit_window_slots);
+    let da = b"\x77\x04\x00\x08\x00\x00\x02\x08\x00\x02\x40\x00\x02\x60\x00\x02\x2b\x00\x02\x19\x00\x08\x64\x00\x00\x00\x00\x00\x00\x00\x08\x00\x04\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x00\x10\x00\x00\x00\x02\x20\x00\x02\x14\x00\x0e\x08\x58\x02\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x0e\x08\x80\x51\x01\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x02\x04\x00\x02\x40\x00\x14\x13\x69\x72\x6f\x68\x61\x3a\x64\x61\x3a\x72\x6f\x74\x61\x74\x65\x3a\x76\x31\x00\x08\x00\x00\x00\x00\x00\x00\xd0\x3f";
+    add(&mut hash, &da);
+    if !hash.valid {
+        return None;
+    }
+    let mut result_hash = blake2::finish(&hash.state);
+    result_hash[31] = result_hash[31] | 1;
+    Some(result_hash)
+}
+#[test]
+fn signed_policy_payload_span_must_be_present_and_bounded() {
+    let bytes = [1u8; 3];
+    let absent = digest(&bytes, Span { start: 1, end: 1 }, defaults());
+    let outside = digest(&bytes, Span { start: 0, end: 4 }, defaults());
+    assert absent == None && outside == None;
+}
+
+#[test]
+fn config_bounds_apply_before_hashing() {
+    let mut v = defaults();
+    let original = valid(v);
+    assert original;
+    v.max_clock_skew_ms = 2;
+    let skew = valid(v);
+    assert !skew;
+    v.slot_ms = 600000;
+    v.max_clock_skew_ms = 60000;
+    v.proof_cache_ttl_slots = 64;
+    v.replay_retention_slots = 4096;
+    let maximum = valid(v);
+    assert maximum;
+    v.proof_cache_ttl_slots = 65;
+    let cache = valid(v);
+    assert !cache;
+    v.proof_cache_ttl_slots = 64;
+    v.replay_retention_slots = 4097;
+    let replay = valid(v);
+    assert !replay;
+    v.replay_retention_slots = 0;
+    let zero = valid(v);
+    assert !zero;
+}

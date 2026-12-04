@@ -137,6 +137,10 @@ fn setting(f: &Field) -> usize {
 }
 struct Settings {
     value: Bootstrap,
+    issue: PolicyIssue,
+    policy: nexus_baseline::Policy,
+    compliance_enabled: bool,
+    discriminant: u16,
     seen: u64,
     observer: bool,
     remote_present: bool,
@@ -200,6 +204,10 @@ fn initial(remote_key: &[u8; 48]) -> Settings {
     };
     Settings {
         value: value,
+        issue: PolicyIssue::Known,
+        policy: nexus_baseline::defaults(),
+        compliance_enabled: false,
+        discriminant: 753,
         seen: 0,
         observer: false,
         remote_present: false,
@@ -673,6 +681,175 @@ fn assign(id: usize, data: &[u8], s: Span, index: usize, v: &mut Settings) -> bo
     }
     text_setting(id, &data, s, index, &mut v)
 }
+fn issue(v: &mut Settings, reason: PolicyIssue) {
+    if v.issue == PolicyIssue::Known {
+        v.issue = reason;
+    }
+}
+fn path_under(f: &Field, p: &[u8]) -> bool {
+    equ(&f.path, f.length, &p)
+        || (f.length > p.len() && f.path[p.len()] == 46 && prefix(&p, p.len(), &f.path, f.length))
+}
+fn classify(data: &[u8], f: &Field, v: &mut Settings) {
+    if f.kind == 1 {
+        return;
+    }
+    let chain = b"chain_discriminant";
+    if equ(&f.path, f.length, &chain) {
+        let parsed = toml_reader::uint(&data, f.value);
+        match parsed {
+            Some(n) => {
+                if n <= 65535 {
+                    v.discriminant = n as u16;
+                } else {
+                    issue(&mut v, PolicyIssue::Address);
+                }
+            },
+            None => {
+                issue(&mut v, PolicyIssue::Address);
+            }
+        }
+        return;
+    }
+    let crypto = b"crypto";
+    let curves = b"crypto.curves";
+    let signing = b"crypto.allowed_signing";
+    let curve_ids = b"crypto.curves.allowed_curve_ids";
+    if equ(&f.path, f.length, &crypto)
+        || equ(&f.path, f.length, &curves)
+        || equ(&f.path, f.length, &signing)
+        || equ(&f.path, f.length, &curve_ids) {
+        issue(&mut v, PolicyIssue::Crypto);
+        return;
+    }
+    let owner = b"nexus";
+    if !path_under(&f, &owner) {
+        return;
+    }
+    let axt = b"nexus.axt.slot_length_ms|nexus.axt.max_clock_skew_ms|nexus.axt.proof_cache_ttl_slots|nexus.axt.replay_retention_slots";
+    let group_path = b"nexus.axt";
+    if path_under(&f, &group_path) {
+        let id = group(&f, &axt, 1);
+        if id == 0 || id == INVALID {
+            issue(&mut v, PolicyIssue::Axt);
+            return;
+        }
+        let n = match toml_reader::uint(&data, f.value) {
+            Some(x) => x,
+            None => {
+                issue(&mut v, PolicyIssue::Axt);
+                return;
+            }
+        };
+        if id == 1 {
+            v.policy.slot_ms = n;
+        } else if id == 2 {
+            v.policy.max_clock_skew_ms = n;
+        } else if id == 3 {
+            v.policy.proof_cache_ttl_slots = n;
+        } else if id == 4 {
+            v.policy.replay_retention_slots = n;
+        } else {
+            issue(&mut v, PolicyIssue::Axt);
+        }
+        return;
+    }
+    let enabled = b"nexus.compliance.enabled";
+    let audit = b"nexus.compliance.audit_only";
+    let dir = b"nexus.compliance.policy_dir";
+    if equ(&f.path, f.length, &enabled) || equ(&f.path, f.length, &audit) {
+        let flag = match toml_reader::boolean(&data, f.value) {
+            Some(x) => x,
+            None => {
+                issue(&mut v, PolicyIssue::Compliance);
+                return;
+            }
+        };
+        if equ(&f.path, f.length, &enabled) {
+            v.compliance_enabled = flag;
+        } else {
+            v.policy.compliance_audit_only = flag;
+        }
+        return;
+    }
+    if equ(&f.path, f.length, &dir) {
+        return;
+    }
+    let storage = b"nexus.storage";
+    let private_limits = b"nexus.atomic_private_settlement";
+    let poll = b"nexus.registry.poll_interval_ms";
+    if path_under(&f, &storage)
+        || path_under(&f, &private_limits)
+        || equ(&f.path, f.length, &poll) {
+        return;
+    }
+    let count = b"nexus.lane_count";
+    let lanes = b"nexus.lane_catalog";
+    let spaces = b"nexus.dataspace_catalog";
+    if equ(&f.path, f.length, &count) {
+        let n = toml_reader::uint(&data, f.value);
+        if n != Some(1u64) {
+            issue(&mut v, PolicyIssue::Catalog);
+        }
+        return;
+    }
+    if path_under(&f, &lanes) || path_under(&f, &spaces) {
+        issue(&mut v, PolicyIssue::Catalog);
+        return;
+    }
+    let registry = b"nexus.registry";
+    if path_under(&f, &registry) {
+        issue(&mut v, PolicyIssue::Registry);
+        return;
+    }
+    let staking = b"nexus.staking";
+    if path_under(&f, &staking) {
+        issue(&mut v, PolicyIssue::Staking);
+        return;
+    }
+    let routing_policy = b"nexus.routing_policy";
+    if path_under(&f, &routing_policy) {
+        issue(&mut v, PolicyIssue::Routing);
+        return;
+    }
+    let governance = b"nexus.governance";
+    if path_under(&f, &governance) {
+        issue(&mut v, PolicyIssue::Governance);
+        return;
+    }
+    let fusion = b"nexus.fusion";
+    if path_under(&f, &fusion) {
+        issue(&mut v, PolicyIssue::Fusion);
+        return;
+    }
+    let autoscale = b"nexus.autoscale";
+    if path_under(&f, &autoscale) {
+        issue(&mut v, PolicyIssue::Autoscale);
+        return;
+    }
+    let commit = b"nexus.commit";
+    if path_under(&f, &commit) {
+        issue(&mut v, PolicyIssue::Commit);
+        return;
+    }
+    let da = b"nexus.da";
+    if path_under(&f, &da) {
+        issue(&mut v, PolicyIssue::Availability);
+        return;
+    }
+    let endorsement = b"nexus.endorsement";
+    if path_under(&f, &endorsement) {
+        issue(&mut v, PolicyIssue::Endorsement);
+        return;
+    }
+    let hf_shared_leases = b"nexus.hf_shared_leases";
+    if path_under(&f, &hf_shared_leases) {
+        issue(&mut v, PolicyIssue::SharedLeases);
+        return;
+    }
+    issue(&mut v, PolicyIssue::Settings);
+}
+
 fn overlay(data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
     let mut c = toml_reader::cursor(s.start, s.end);
     let mut seen = 0u64;
@@ -682,6 +859,7 @@ fn overlay(data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
         let field = toml_reader::next(&data, &mut c);
         match field {
             Some(f) => {
+                classify(&data, &f, &mut v);
                 let id = setting(&f);
                 if id == INVALID {
                     return false;
@@ -780,7 +958,7 @@ fn decode(
     sources: &source_graph::Sources,
     paths: &[u8],
     key: &[u8; 48],
-) -> Option<Bootstrap>
+) -> Option<PolicyBootstrap>
     uses io
 {
     let mut settings = initial(&key);
@@ -800,7 +978,22 @@ fn decode(
         }
         i += 1;
     }
-    finish(&mut settings, &sources, &paths)
+    if settings.compliance_enabled {
+        issue(&mut settings, PolicyIssue::Compliance);
+    }
+    if !nexus_baseline::valid(settings.policy) {
+        issue(&mut settings, PolicyIssue::Axt);
+    }
+    let found = finish(&mut settings, &sources, &paths);
+    match found {
+        Some(node) => Some(PolicyBootstrap {
+            node: node,
+            discriminant: settings.discriminant,
+            policy: settings.policy,
+            issue: settings.issue,
+        }),
+        None => None,
+    }
 }
 fn read_with(
     path: &[u8],
@@ -808,7 +1001,7 @@ fn read_with(
     remote_key: &[u8; 48],
     arena: &mut [u8],
     paths: &mut [u8],
-) -> Option<Bootstrap>
+) -> Option<PolicyBootstrap>
     uses io
 {
     let graph = source_graph::read(&path, length, &mut arena, &mut paths);
@@ -821,6 +1014,19 @@ fn read_with(
     if a == 0 && b == 0 { public } else { None }
 }
 pub fn read(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<Bootstrap> {
+    let found = read_with(
+        &path,
+        length,
+        &remote_key,
+        &mut scratch_bytes(8388608),
+        &mut scratch_bytes(262144),
+    );
+    match found {
+        Some(v) => Some(v.node),
+        None => None,
+    }
+}
+pub fn read_policy(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<PolicyBootstrap> {
     read_with(&path, length, &remote_key, &mut scratch_bytes(8388608), &mut scratch_bytes(262144))
 }
 
@@ -853,4 +1059,33 @@ fn operators_select_a_marked_network_identity_with_a_checked_literal() {
     let bad = b"hash:0000000000000000000000000000000000000000000000000000000000000001#C50F";
     let mismatch = network_id(&bad, bad.len());
     assert id == Some(wanted) && mismatch == None;
+}
+
+#[test]
+fn policy_source_classification_preserves_ordinary_crypto_and_tracks_the_catalog() {
+    let pin = [0u8; 48];
+    let mut v = initial(&pin);
+    let common = b"chain_discriminant=42\n[crypto]\nenable_sm_openssl_preview=false\n";
+    let a = overlay(&common, Span { start: 0, end: common.len() }, 0, &mut v);
+    assert a && v.issue == PolicyIssue::Known && v.discriminant == 42;
+    let stake = b"[nexus.staking]\nmax_validators=8\n";
+    let b = overlay(&stake, Span { start: 0, end: stake.len() }, 1, &mut v);
+    assert b && v.issue != PolicyIssue::Known;
+}
+
+#[test]
+fn inherited_policy_sources_cannot_hide_an_alternate_manifest_or_crypto_selection() {
+    let pin = [0u8; 48];
+    let mut nested = initial(&pin);
+    let table = b"[[nexus.lane_catalog]]";
+    let a = overlay(&table, Span { start: 0, end: table.len() }, 0, &mut nested);
+    assert a && nested.issue == PolicyIssue::Catalog;
+    let mut crypto = initial(&pin);
+    let policy = b"[crypto.curves]\nallowed_curve_ids=[1]";
+    let b = overlay(&policy, Span { start: 0, end: policy.len() }, 0, &mut crypto);
+    assert b && crypto.issue == PolicyIssue::Crypto;
+    let mut literal = initial(&pin);
+    let unrelated = b"nexus_notes=42";
+    let c = overlay(&unrelated, Span { start: 0, end: unrelated.len() }, 0, &mut literal);
+    assert c && literal.issue == PolicyIssue::Known;
 }
