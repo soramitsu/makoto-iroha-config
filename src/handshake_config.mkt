@@ -30,19 +30,22 @@ pub fn ticket_window(skew: u64, minimum: u64, lifetime: u64) -> bool {
 }
 
 pub fn valid(policy: &Admission) -> bool {
-    puzzle(policy.memory_kib, policy.time_cost, policy.lanes, policy.difficulty)
-        && ticket_window(
-            policy.max_future_skew_secs,
-            policy.min_ticket_ttl_secs,
-            policy.ticket_ttl_secs,
-        )
-        && policy.outbound_mint_capacity > 0
-        && policy.outbound_mint_capacity <= 8
-        && policy.inbound_verify_capacity > 0
-        && policy.inbound_verify_capacity <= 8
-        && policy.revocation_store_capacity > 0
-        && policy.revocation_store_capacity <= 65536
-        && policy.revocation_store_ttl_secs >= policy.max_future_skew_secs
+    if !puzzle(policy.memory_kib, policy.time_cost, policy.lanes, policy.difficulty) {
+        return false;
+    }
+    if !ticket_window(policy.max_future_skew_secs, policy.min_ticket_ttl_secs, policy.ticket_ttl_secs) {
+        return false;
+    }
+    if policy.outbound_mint_capacity == 0 || policy.outbound_mint_capacity > 8 {
+        return false;
+    }
+    if policy.inbound_verify_capacity == 0 || policy.inbound_verify_capacity > 8 {
+        return false;
+    }
+    if policy.revocation_store_capacity == 0 || policy.revocation_store_capacity > 65536 {
+        return false;
+    }
+    policy.revocation_store_ttl_secs >= policy.max_future_skew_secs
 }
 
 #[test]

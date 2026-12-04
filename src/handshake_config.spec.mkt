@@ -14,10 +14,50 @@ pub struct Admission {
     pub revocation_store_ttl_secs: u64,
 }
 /// Defaults used when the operator omits these numeric fields.
-pub fn defaults() -> Admission;
+pub fn defaults() -> Admission
+    ensures result.memory_kib == 65536
+        && result.time_cost == 2
+        && result.lanes == 1
+        && result.difficulty == 6
+        && result.max_future_skew_secs == 300
+        && result.min_ticket_ttl_secs == 30
+        && result.ticket_ttl_secs == 300
+        && result.outbound_mint_capacity == 3
+        && result.inbound_verify_capacity == 3
+        && result.revocation_store_capacity == 8192
+        && result.revocation_store_ttl_secs == 900;
 /// Check the puzzle work factors accepted by the Rust node configuration.
-pub fn puzzle(memory_kib: u32, time_cost: u32, lanes: u32, difficulty: u16) -> bool;
+pub fn puzzle(memory_kib: u32, time_cost: u32, lanes: u32, difficulty: u16) -> bool
+    ensures result
+        == (memory_kib >= 4096
+            && memory_kib <= 131072
+            && time_cost >= 1
+            && time_cost <= 8
+            && lanes >= 1
+            && lanes <= 16
+            && difficulty >= 1
+            && difficulty <= 32);
 /// Validate a ticket minting window against the relay's allowed future clock skew.
-pub fn ticket_window(skew: u64, minimum: u64, lifetime: u64) -> bool;
+pub fn ticket_window(skew: u64, minimum: u64, lifetime: u64) -> bool
+    ensures result == (minimum >= 1 && minimum < lifetime && lifetime <= skew);
 /// Validate the numeric fields of network.soranet_handshake.pow and its puzzle table.
-pub fn valid(policy: &Admission) -> bool;
+pub fn valid(policy: &Admission) -> bool
+    ensures result
+        == (policy.memory_kib >= 4096
+            && policy.memory_kib <= 131072
+            && policy.time_cost >= 1
+            && policy.time_cost <= 8
+            && policy.lanes >= 1
+            && policy.lanes <= 16
+            && policy.difficulty >= 1
+            && policy.difficulty <= 32
+            && policy.min_ticket_ttl_secs >= 1
+            && policy.min_ticket_ttl_secs < policy.ticket_ttl_secs
+            && policy.ticket_ttl_secs <= policy.max_future_skew_secs
+            && policy.outbound_mint_capacity >= 1
+            && policy.outbound_mint_capacity <= 8
+            && policy.inbound_verify_capacity >= 1
+            && policy.inbound_verify_capacity <= 8
+            && policy.revocation_store_capacity >= 1
+            && policy.revocation_store_capacity <= 65536
+            && policy.revocation_store_ttl_secs >= policy.max_future_skew_secs);

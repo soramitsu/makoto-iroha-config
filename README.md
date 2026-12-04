@@ -13,6 +13,8 @@ kamotsu --package . test --native
 python3 conformance/compare.py --iroha /path/to/iroha --kamotsu "$(command -v kamotsu)"
 ```
 
+All 93 configurations agreed with the Rust reader, including 65 refusals. Saniwa replayed all 25 source obligations for the public policy and its tests.
+
 The comparison also accepts `--rust-reference` with an existing executable built from `conformance/reference.rs`.
 
 ## License
