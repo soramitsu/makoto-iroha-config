@@ -44,6 +44,18 @@ fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     let manifest = manifests.baseline_consensus_policy_digest();
     let output = Path::new(&args[3]);
+    let remote = root
+        .common
+        .trusted_peers
+        .value()
+        .others
+        .iter()
+        .find(|peer| peer.id() != root.common.peer.id())
+        .ok_or("observer needs a distinct trusted peer")?;
+    fs::write(
+        output.join("remote-key"),
+        remote.id().public_key().to_bytes().1,
+    )?;
     use norito::codec::Encode;
     let projection = nexus.configured_lane_catalog.consensus_projection();
     let _flags = norito::core::DecodeFlagsGuard::enter(norito::core::default_encode_flags());

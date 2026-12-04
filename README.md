@@ -42,11 +42,14 @@ The comparison also accepts `--rust-reference` with an existing executable built
 | --- | --- |
 | Compiled single-lane and data space catalogs and empty lane-manifest registry | Includes the canonical lane projection hash and the concrete manifest source-set hash. An explicit lane count of one is supported. |
 | `nexus.axt` | Supports all four stock slot duration, clock skew, proof cache and replay-retention settings, including the Rust cross-field bounds. |
+| `nexus.staking` | Commits the public and restricted lane validator modes and the configured capacity of 1–128 validators per lane. |
+| `nexus.commit.window_slots` | Commits the nonzero 16-bit slot count. |
+| `nexus.hf_shared_leases.drain_grace_ms` | Encodes the configured milliseconds as whole seconds and subsecond nanoseconds. |
 | `nexus.compliance.audit_only` | Binds the configured boolean when compliance is disabled. Enabled compliance needs the actual policy set. |
 | `nexus.storage`, `nexus.atomic_private_settlement`, `nexus.registry.poll_interval_ms` | These operator settings do not change the commitment. The policy reader still requires structurally valid TOML. |
 | Custom catalogs, external manifest directories, alternate crypto admission and other SORA Nexus consensus groups | The selection returns an explicit reason identifying the input that still needs a projection. |
 
-The caller authenticates the signed fee span and checks the local commitment against the independently pinned remote consensus requirements. The public operator config reader remains available for other consumers. The Rust comparison emits all 21 policy fields, the configured catalog projection, the manifest commitment and the original fee payload. It compares the two digest algorithms with stock configurations and tests nondefault AXT and audit configurations at their bounds.
+The caller authenticates the signed fee span and checks the local commitment against the independently pinned remote consensus requirements. The public operator config reader remains available for other consumers. The Rust comparison emits all 21 policy fields, the configured catalog projection, the manifest commitment and the original fee payload. It compares the two digest algorithms with stock configurations and reads the same inherited observer configuration in both implementations. It checks AXT bounds, audit mode, staking selections, commit windows and lease durations, and compares the affected fields individually.
 
 ```sh
 python3 conformance/nexus_policy/compare.py --iroha "$IROHA" --kamotsu "$(command -v kamotsu)" \

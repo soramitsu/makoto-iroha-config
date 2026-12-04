@@ -690,6 +690,40 @@ fn path_under(f: &Field, p: &[u8]) -> bool {
     equ(&f.path, f.length, &p)
         || (f.length > p.len() && f.path[p.len()] == 46 && prefix(&p, p.len(), &f.path, f.length))
 }
+fn validator_mode(data: &[u8], value: Span) -> Option<u8> {
+    let mut name = [0u8; 16];
+    let decoded = toml_reader::string(&data, value, &mut name);
+    let n = match decoded {
+        Some(v) => v,
+        None => { return None; }
+    };
+    let elected = b"stake_elected";
+    let managed = b"admin_managed";
+    if equ(&name, n, &elected) { return Some(0u8); }
+    if equ(&name, n, &managed) { return Some(1u8); }
+    None
+}
+fn staking_setting(data: &[u8], f: &Field, v: &mut Settings) -> bool {
+    let keys = b"nexus.staking.public_validator_mode|nexus.staking.restricted_validator_mode|nexus.staking.max_validators";
+    let id = group(&f, &keys, 1);
+    if id == 3 {
+        let count = match toml_reader::uint(&data, f.value) {
+            Some(x) => x,
+            None => { return false; }
+        };
+        if count == 0 || count > 128 { return false; }
+        v.policy.max_validators = count as u32;
+        return true;
+    }
+    if id != 1 && id != 2 { return false; }
+    let mode = match validator_mode(&data, f.value) {
+        Some(x) => x,
+        None => { return false; }
+    };
+    if id == 1 { v.policy.public_validator_mode = mode; }
+    else { v.policy.restricted_validator_mode = mode; }
+    true
+}
 fn classify(data: &[u8], f: &Field, v: &mut Settings) {
     if f.kind == 1 {
         return;
@@ -804,7 +838,8 @@ fn classify(data: &[u8], f: &Field, v: &mut Settings) {
     }
     let staking = b"nexus.staking";
     if path_under(&f, &staking) {
-        issue(&mut v, PolicyIssue::Staking);
+        let valid = staking_setting(&data, &f, &mut v);
+        if !valid { issue(&mut v, PolicyIssue::Staking); }
         return;
     }
     let routing_policy = b"nexus.routing_policy";
@@ -829,6 +864,18 @@ fn classify(data: &[u8], f: &Field, v: &mut Settings) {
     }
     let commit = b"nexus.commit";
     if path_under(&f, &commit) {
+        let key = b"nexus.commit.window_slots";
+        if group(&f, &key, 1) == 1 {
+            match toml_reader::uint(&data, f.value) {
+                Some(n) => {
+                    if 0 < n && n <= 65535 {
+                        v.policy.commit_window_slots = n as u16;
+                        return;
+                    }
+                },
+                None => {}
+            }
+        }
         issue(&mut v, PolicyIssue::Commit);
         return;
     }
@@ -844,6 +891,16 @@ fn classify(data: &[u8], f: &Field, v: &mut Settings) {
     }
     let hf_shared_leases = b"nexus.hf_shared_leases";
     if path_under(&f, &hf_shared_leases) {
+        let key = b"nexus.hf_shared_leases.drain_grace_ms";
+        if group(&f, &key, 1) == 1 {
+            match toml_reader::uint(&data, f.value) {
+                Some(n) => {
+                    v.policy.lease_drain_ms = n;
+                    return;
+                },
+                None => {}
+            }
+        }
         issue(&mut v, PolicyIssue::SharedLeases);
         return;
     }
@@ -1070,7 +1127,7 @@ fn policy_source_classification_preserves_ordinary_crypto_and_tracks_the_catalog
     assert a && v.issue == PolicyIssue::Known && v.discriminant == 42;
     let stake = b"[nexus.staking]\nmax_validators=8\n";
     let b = overlay(&stake, Span { start: 0, end: stake.len() }, 1, &mut v);
-    assert b && v.issue != PolicyIssue::Known;
+    assert b && v.issue == PolicyIssue::Known && v.policy.max_validators == 8;
 }
 
 #[test]
@@ -1088,4 +1145,35 @@ fn inherited_policy_sources_cannot_hide_an_alternate_manifest_or_crypto_selectio
     let unrelated = b"nexus_notes=42";
     let c = overlay(&unrelated, Span { start: 0, end: unrelated.len() }, 0, &mut literal);
     assert c && literal.issue == PolicyIssue::Known;
+}
+
+#[test]
+fn configured_staking_commit_and_lease_controls() {
+    let pin = [0u8; 48];
+    let mut s = initial(&pin);
+    let raw = b"[nexus.staking]\npublic_validator_mode='admin_managed'\nrestricted_validator_mode='stake_elected'\nmax_validators=128\n[nexus.commit]\nwindow_slots=65535\n[nexus.hf_shared_leases]\ndrain_grace_ms=1001";
+    let ok = overlay(&raw, Span {start: 0, end: raw.len()}, 0, &mut s);
+    assert ok && s.issue == PolicyIssue::Known && s.policy.lease_drain_ms == 1001;
+    assert s.policy.public_validator_mode == 1 && s.policy.restricted_validator_mode == 0;
+    assert s.policy.max_validators == 128 && s.policy.commit_window_slots == 65535;
+    let invalid = b"nexus.staking.public_validator_mode='unknown'";
+    let bad = overlay(&invalid, Span {start: 0, end: invalid.len()}, 1, &mut s);
+    assert bad && s.issue == PolicyIssue::Staking;
+}
+
+#[test]
+fn policy_bounds_and_nested_sections_refuse() {
+    let pin = [0u8; 48];
+    let mut s = initial(&pin);
+    let bad = b"nexus.commit.window_slots=65536";
+    let a = overlay(&bad, Span {start: 0, end: bad.len()}, 0, &mut s);
+    assert a && s.issue == PolicyIssue::Commit;
+    let mut t = initial(&pin);
+    let nested = b"nexus.hf_shared_leases={drain_grace_ms=12}";
+    let b = overlay(&nested, Span {start: 0, end: nested.len()}, 0, &mut t);
+    assert b && t.issue == PolicyIssue::SharedLeases;
+    let mut u = initial(&pin);
+    let oversized = b"nexus.staking.max_validators=129";
+    let c = overlay(&oversized, Span {start: 0, end: oversized.len()}, 0, &mut u);
+    assert c && u.issue == PolicyIssue::Staking;
 }

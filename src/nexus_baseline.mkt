@@ -67,6 +67,11 @@ pub fn defaults() -> Policy {
         proof_cache_ttl_slots: 1,
         replay_retention_slots: 128,
         compliance_audit_only: true,
+        public_validator_mode: 0,
+        restricted_validator_mode: 1,
+        max_validators: 32,
+        lease_drain_ms: 5000,
+        commit_window_slots: 2,
     }
 }
 pub fn valid(policy: Policy) -> bool {
@@ -78,6 +83,11 @@ pub fn valid(policy: Policy) -> bool {
         && policy.proof_cache_ttl_slots <= 64
         && policy.replay_retention_slots >= 1
         && policy.replay_retention_slots <= 4096
+        && policy.public_validator_mode <= 1
+        && policy.restricted_validator_mode <= 1
+        && policy.max_validators >= 1
+        && policy.max_validators <= 128
+        && policy.commit_window_slots >= 1
 }
 fn axt_field(policy: Policy) -> [u8; 37] {
     let mut bytes = [0u8; 37];
@@ -149,11 +159,17 @@ pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]> {
     add(&mut hash, &dataspace_fee_sponsor_program_ids);
     let routing = b"\x17\x04\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
     add(&mut hash, &routing);
-    let staking = b"\x09\x01\x00\x01\x01\x04\x20\x00\x00\x00";
+    let mut staking = [9u8, 1, policy.public_validator_mode, 1, policy.restricted_validator_mode, 4, 0, 0, 0, 0];
+    let validators = payload::write_word(&mut staking, 6, 4, policy.max_validators as u64);
+    assert validators == Some(10usize);
     add(&mut hash, &staking);
     add_range(&mut hash, &sizes, 0, p + 1 + n);
     add_range(&mut hash, &fee, body.start, body.end);
-    let hf_shared_leases = b"\x0f\x0e\x08\x05\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00";
+    // Rust encodes the duration as whole seconds and subsecond nanoseconds.
+    let mut hf_shared_leases = [15u8, 14, 8, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+    let seconds = payload::write_word(&mut hf_shared_leases, 3, 8, policy.lease_drain_ms / 1000);
+    let nanos = payload::write_word(&mut hf_shared_leases, 12, 4, policy.lease_drain_ms % 1000 * 1000000);
+    assert seconds == Some(11usize) && nanos == Some(16usize);
     add(&mut hash, &hf_shared_leases);
     let uploaded_models = b"\x0e\x08\x00\x00\x00\x00\x10\x00\x00\x00\x04\x00\x40\x00\x00";
     add(&mut hash, &uploaded_models);
@@ -177,7 +193,9 @@ pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]> {
     add(&mut hash, &fusion);
     let autoscale = b"\x47\x01\x00\x04\x01\x00\x00\x00\x04\x08\x00\x00\x00\x08\xe8\x03\x00\x00\x00\x00\x00\x00\x08\x33\x33\x33\x33\x33\x33\xf3\x3f\x08\x9a\x99\x99\x99\x99\x99\xe9\x3f\x08\x33\x33\x33\x33\x33\x33\xeb\x3f\x08\x9a\x99\x99\x99\x99\x99\xd9\x3f\x02\x20\x00\x02\x60\x00\x02\x40\x00\x04\x32\x00\x00\x00";
     add(&mut hash, &autoscale);
-    let commit_window_slots = b"\x02\x02\x00";
+    let mut commit_window_slots = [2u8, 0, 0];
+    let window = payload::write_word(&mut commit_window_slots, 1, 2, policy.commit_window_slots as u64);
+    assert window == Some(3usize);
     add(&mut hash, &commit_window_slots);
     let da = b"\x77\x04\x00\x08\x00\x00\x02\x08\x00\x02\x40\x00\x02\x60\x00\x02\x2b\x00\x02\x19\x00\x08\x64\x00\x00\x00\x00\x00\x00\x00\x08\x00\x04\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x00\x10\x00\x00\x00\x02\x20\x00\x02\x14\x00\x0e\x08\x58\x02\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x0e\x08\x80\x51\x01\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x02\x04\x00\x02\x40\x00\x14\x13\x69\x72\x6f\x68\x61\x3a\x64\x61\x3a\x72\x6f\x74\x61\x74\x65\x3a\x76\x31\x00\x08\x00\x00\x00\x00\x00\x00\xd0\x3f";
     add(&mut hash, &da);

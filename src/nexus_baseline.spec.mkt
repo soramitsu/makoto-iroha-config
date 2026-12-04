@@ -1,5 +1,5 @@
 use payload::Span;
-/// Locally configured SORA Nexus AXT limits and the compliance-audit setting.
+/// Locally configured SORA Nexus AXT, staking, shared lease, commit and compliance policy.
 #[derive(Copy)]
 pub struct Policy {
     pub slot_ms: u64,
@@ -7,6 +7,11 @@ pub struct Policy {
     pub proof_cache_ttl_slots: u64,
     pub replay_retention_slots: u64,
     pub compliance_audit_only: bool,
+    pub public_validator_mode: u8,
+    pub restricted_validator_mode: u8,
+    pub max_validators: u32,
+    pub lease_drain_ms: u64,
+    pub commit_window_slots: u16,
 }
 pub fn defaults() -> Policy;
 /// Apply the same clock, cache and replay-retention constraints as the Rust owner.

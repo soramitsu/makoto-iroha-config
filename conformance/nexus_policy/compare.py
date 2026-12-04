@@ -58,7 +58,7 @@ def marked_hash(data, domain=DOMAIN):
 def main(args, work):
     ref = args.rust_reference or rust_reference(args.iroha, work / "reference")
     base = HERE.parents[2]
-    package = work / "probe"
+    package = work.resolve() / "probe"
     (package / "src").mkdir(parents=True)
     (package / "src/main.mkt").write_bytes((HERE / "driver.mkt").read_bytes())
     (package / "Kamotsu.toml").write_text(
@@ -72,10 +72,9 @@ def main(args, work):
     else:
         subprocess.run([args.kamotsu, "--package", package, "build"], check=True)
         native = package / "target/debug/nexus_probe"
-    def probe(capture, values):
-        settings = capture / "native-settings"
-        settings.write_bytes(b"".join(i.to_bytes(8,"little") for i in values[:4]) + bytes([int(values[4])]))
-        return subprocess.run([native, capture / "fees.nrt", settings], capture_output=True, timeout=120)
+    def probe(capture, config, remote):
+        return subprocess.run([native, capture / "fees.nrt", config, remote],
+                              capture_output=True, timeout=120, env={**os.environ, "PATH": ""})
 
     baseline = None
     for i, (config, genesis) in enumerate(args.fixture):
@@ -100,7 +99,7 @@ def main(args, work):
         frame = (capture / "fees.nrt").read_bytes()
         assert frame.startswith(b"NRT0") and f[6] == b"\x01" + uleb(len(frame)-40) + frame[40:]
         expected = (capture / "policy.digest").read_bytes()
-        result = probe(capture, [1, 0, 1, 128, True])
+        result = probe(capture, config, capture / "remote-key")
         assert result.returncode == 0
         actual = result.stdout
         assert expected == marked_hash(original) == bytes(map(int, actual.splitlines()))
@@ -130,7 +129,7 @@ def main(args, work):
         target.mkdir()
         (target / "fees.nrt").write_bytes((work / "0/fees.nrt").read_bytes())
         reference = subprocess.run([ref, custom, genesis, target], capture_output=True, timeout=180)
-        result = probe(target, values)
+        result = probe(target, custom, work / "0/remote-key")
         assert reference.returncode == result.returncode == (0 if valid else 2), (i,reference,result)
         if valid:
             changed = fields((target / "without-fees.bare").read_bytes())
@@ -140,6 +139,41 @@ def main(args, work):
         else:
             assert not result.stdout
     print("Three nondefault AXT/audit configurations matched the complete Rust commitment. Eight invalid configurations were refused by both owners.")
+
+    overrides = [
+        ("nexus.staking.public_validator_mode='admin_managed'", [5]),
+        ("nexus.staking.restricted_validator_mode='stake_elected'", [5]),
+        ("nexus.staking.max_validators=128", [5]),
+        ("nexus.staking.max_validators=1", [5]),
+        ("nexus.commit.window_slots=65535", [19]),
+        ("nexus.commit.window_slots=1", [19]),
+        ("nexus.hf_shared_leases.drain_grace_ms=1234", [7]),
+        ("nexus.hf_shared_leases.drain_grace_ms=0", [7]),
+        ("nexus.hf_shared_leases.drain_grace_ms=9223372036854775807", [7]),
+        ("nexus.staking.max_validators=42\nnexus.commit.window_slots=77\nnexus.hf_shared_leases.drain_grace_ms=999", [5, 7, 19]),
+        ("nexus.staking.public_validator_mode='unknown'", None),
+        ("nexus.staking.restricted_validator_mode=1", None),
+        ("nexus.staking.max_validators=0", None),
+        ("nexus.staking.max_validators=129", None),
+        ("nexus.commit.window_slots=0", None),
+        ("nexus.commit.window_slots=65536", None),
+        ("nexus.hf_shared_leases.drain_grace_ms=-1", None),
+    ]
+    for i, (settings, expected_fields) in enumerate(overrides):
+        target = work / f"policy-{i}"
+        target.mkdir()
+        custom = target / "config.toml"
+        custom.write_text(f"extends={json.dumps(str(config))}\n{settings}\n")
+        (target / "fees.nrt").write_bytes((work / "0/fees.nrt").read_bytes())
+        stock = subprocess.run([ref, custom, genesis, target], capture_output=True, timeout=180)
+        got = probe(target, custom, work / "0/remote-key")
+        expected_code = 2 if expected_fields is None else 0
+        assert stock.returncode == got.returncode == expected_code, (settings, stock.stderr, got.stderr)
+        if expected_fields is not None:
+            changed = fields((target / "without-fees.bare").read_bytes())
+            assert [j for j, pair in enumerate(zip(fields(baseline), changed)) if pair[0] != pair[1]] == expected_fields
+            assert bytes(map(int, got.stdout.splitlines())) == (target / "policy.digest").read_bytes()
+    print("Ten staking, commit and lease configurations and seven refusals matched the Rust config reader and complete commitment.")
 
 
 if __name__ == "__main__":
