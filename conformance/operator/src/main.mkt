@@ -1,0 +1,85 @@
+fn word(n: u64)
+    uses io
+{
+    print_uint(n);
+    println();
+}
+fn bytes(data: &[u8], n: usize)
+    uses io
+{
+    word(n as u64);
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        word(data[i] as u64);
+        i += 1;
+    }
+}
+fn endpoint(a: &profile_address::Address)
+    uses io
+{
+    word(a.kind as u64);
+    bytes(&a.host, a.length);
+    word(a.port as u64);
+    bytes(&a.ip, 16);
+}
+fn main() -> u8
+    uses io
+{
+    let mut path = [0u8; 4096];
+    let n = os_arg(1, &mut path);
+    let mut encoded = [0u8; 96];
+    let length = os_arg(2, &mut encoded);
+    if n <= 0 || length != 96 {
+        return 64;
+    }
+    let mut key = [0u8; 48];
+    let err = hex::decode(&encoded, &mut key);
+    if err != None {
+        return 64;
+    }
+    let value = operator_profile::read(&path, n as usize, &key);
+    let v = match value {
+        Some(x) => x,
+        None => {
+            return 2;
+        }
+    };
+    endpoint(&v.local);
+    endpoint(&v.remote);
+    bytes(&v.local_key, 48);
+    bytes(&v.remote_key, 48);
+    bytes(&v.genesis, 32);
+    bytes(&v.genesis_signer, 32);
+    bytes(&v.chain, v.chain_len);
+    word(v.relay as u64);
+    word(if v.trust { 1 } else { 0 });
+    word(if v.confidential { 1 } else { 0 });
+    word(if v.assume_valid { 1 } else { 0 });
+    bytes(&v.verifier, v.verifier_len);
+    word(if v.sm_preview { 1 } else { 0 });
+    word(v.idle_secs as u64);
+    let p = v.admission;
+    let numbers = [
+        p.memory_kib as u64,
+        p.time_cost as u64,
+        p.lanes as u64,
+        p.difficulty as u64,
+        p.max_future_skew_secs,
+        p.min_ticket_ttl_secs,
+        p.ticket_ttl_secs,
+        p.outbound_mint_capacity as u64,
+        p.inbound_verify_capacity as u64,
+        p.revocation_store_capacity,
+        p.revocation_store_ttl_secs,
+    ];
+    let mut i: usize = 0;
+    while i < numbers.len()
+        decreases numbers.len() - i
+    {
+        word(numbers[i]);
+        i += 1;
+    }
+    0
+}

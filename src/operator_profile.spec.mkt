@@ -1,0 +1,24 @@
+/// Public observer configuration obtained from the source graph. Private configuration values never enter this representation.
+#[derive(Copy)]
+pub struct Bootstrap {
+    pub local: profile_address::Address,
+    pub remote: profile_address::Address,
+    pub local_key: [u8; 48],
+    pub remote_key: [u8; 48],
+    pub genesis: [u8; 32],
+    pub genesis_signer: [u8; 32],
+    pub chain: [u8; 256],
+    pub chain_len: usize,
+    pub relay: u8,
+    pub trust: bool,
+    pub confidential: bool,
+    pub assume_valid: bool,
+    pub verifier: [u8; 256],
+    pub verifier_len: usize,
+    pub sm_preview: bool,
+    pub admission: handshake_config::Admission,
+    pub idle_secs: u32,
+}
+/// Read a custom observer-role node configuration and select its trusted source by exact public key.
+pub fn read(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<Bootstrap>
+    uses io;

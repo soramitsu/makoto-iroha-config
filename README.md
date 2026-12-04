@@ -4,6 +4,19 @@ The `handshake_config` module implements the numeric policy for the SoraNet admi
 
 The observer transport uses the same puzzle bounds and validates the effective ticket lifetime before it starts a SoraNet session. The operator profile supplies the effective lifetime after the skew limit has been applied. Nodes reading the three original timer settings can call `ticket_window` before building a profile.
 
+## Stock observer configuration
+
+`operator_profile::read(path, length, remote_key)` reads the public profile inputs from a custom stock configuration with `sumeragi.role = "observer"`. It resolves the entire `extends` graph, picks the remote by exact 48-byte BLS-normal key, validates each public key, and returns the configured endpoints, genesis signer and hash, case-sensitive chain label, relay and gossip behavior, confidential verifier, admission policy and idle timeout. The stock node's checked and plain socket address forms are supported. The genesis identity can be an inline checked literal or a 75-byte LF-terminated identity file, resolved against its declaring source. Set exactly one of `genesis.expected_hash` and `genesis.expected_hash_file`.
+
+The projection supports the current direct TLS and standard ML-KEM-768 profile. It refuses a custom handshake descriptor, capability vectors differing from the standard, session resumption, QUIC or the optional OpenSSL SM preview backend. Up to 256 trusted peers, 253 hostname bytes and 256 verifier-name bytes are accepted. Source settings use tables, dotted keys and scalar values; the reader refuses a selected namespace written as an inline table or an array of tables. Named release-profile expansion and environment overlays are outside this file reader. The Rust daemon owns validation of its other settings. The returned structure carries only public values. The reader wipes its two raw source workspaces on every return.
+
+The P2P package combines these values with the independently authenticated signed genesis, release configuration and policy inputs. To compare the projection against Rust's production `open_node_config` and actual configuration model, build the reference with the checked-out config-base comparison helper and run the cases. The optional `--stock-config` and `--stock-source` pair tests an actual locally provisioned observer without printing its configuration.
+
+```sh
+python3 ../iroha_config_base/conformance/build_reference.py --iroha "$IROHA" --source conformance/operator/reference.rs --out /tmp/iroha-observer-config-reference
+python3 conformance/operator/compare.py --iroha "$IROHA" --kamotsu "$(command -v kamotsu)" --rust-reference /tmp/iroha-observer-config-reference
+```
+
 ## Verification
 
 Run the checked Makoto tests from this library. The comparison reads complete configuration files through a sibling Rust Iroha checkout, including field defaults and invalid combinations.

@@ -7,4 +7,16 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["handshake_config"]
+modules = ["handshake_config", "operator_profile"]
+
+[dependencies]
+blst = { path = "../blst" }
+curve25519_dalek = { path = "../curve25519_dalek" }
+iroha_config_base = { path = "../iroha_config_base" }
+iroha_primitives = { path = "../iroha_primitives" }
+norito = { path = "../norito" }
+toml = { path = "../toml" }
+zeroize = { path = "../zeroize" }
+
+[capabilities]
+io = true

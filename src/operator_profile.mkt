@@ -1,0 +1,856 @@
+const STANDARD_RELAY: [u8; 146] = b"0101000201010102000201010103002076d0f4f511391e6548e6f9c80f30ed61c4cbbb98b5ecec922d8af67233f21f1f01040002840502010001010202000200047f12000412345678";
+const STANDARD_CLIENT: [u8; 80] = b"0101000201010102000201010104000284050202000200047f100004deadbeef7f110004cafebabe";
+const STANDARD_DESCRIPTOR: [u8; 64] = b"76d0f4f511391e6548e6f9c80f30ed61c4cbbb98b5ecec922d8af67233f21f1f";
+const MODE_MLKEM1024: [u8; 9] = b"mlkem1024";
+const MODE_MLKEM768: [u8; 8] = b"mlkem768";
+const MODE_MLKEM512: [u8; 8] = b"mlkem512";
+const MODE_ASSIST: [u8; 6] = b"assist";
+const MODE_DISABLED: [u8; 8] = b"disabled";
+const MODE_SPOKE: [u8; 5] = b"spoke";
+const MODE_HUB: [u8; 3] = b"hub";
+const MODE_VALIDATOR: [u8; 9] = b"validator";
+const MODE_OBSERVER: [u8; 8] = b"observer";
+const ED_TAG: [u8; 6] = b"ed0120";
+const BLS_TAG: [u8; 6] = b"ea0130";
+const HASH_TAG: [u8; 4] = b"hash";
+use payload::Span;
+use toml_reader::Field;
+use profile_address::Address;
+const CHAIN: usize = 1;
+const LOCAL_KEY: usize = 2;
+const TRUSTED: usize = 3;
+const GENESIS_SIGNER: usize = 4;
+const GENESIS_ID: usize = 5;
+const GENESIS_FILE: usize = 6;
+const ROLE: usize = 7;
+const ADDRESS: usize = 8;
+const RELAY: usize = 9;
+const TRUST: usize = 10;
+const HANDSHAKE_TRUST: usize = 11;
+const CONFIDENTIAL: usize = 12;
+const ASSUME_VALID: usize = 13;
+const VERIFIER: usize = 14;
+const PREVIEW: usize = 15;
+const IDLE: usize = 16;
+const QUIC: usize = 17;
+const DESCRIPTOR: usize = 18;
+const CLIENT: usize = 19;
+const RELAY_CAPS: usize = 20;
+const KEM: usize = 21;
+const KEM_SUITE: usize = 22;
+const SIG: usize = 23;
+const RESUME: usize = 24;
+const DIFFICULTY: usize = 25;
+const SKEW: usize = 26;
+const MIN_TTL: usize = 27;
+const TTL: usize = 28;
+const OUTBOUND: usize = 29;
+const INBOUND: usize = 30;
+const REVOCATION_CAP: usize = 31;
+const REVOCATION_TTL: usize = 32;
+const MEMORY: usize = 33;
+const TIME: usize = 34;
+const LANES: usize = 35;
+const HUBS: usize = 36;
+const INVALID: usize = 63;
+fn prefix(a: &[u8], alen: usize, b: &[u8], blen: usize) -> bool {
+    if alen > blen || alen > a.len() || blen > b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < alen
+        decreases alen - i
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+fn equ(a: &[u8], alen: usize, b: &[u8]) -> bool {
+    alen == b.len() && prefix(&a, alen, &b, b.len())
+}
+// A recognized leaf must be an assignment in an ordinary table. Refuse a parent assigned as
+// an inline or array table, so the projection cannot miss a nested transport policy.
+fn group(f: &Field, names: &[u8], first: usize) -> usize {
+    let mut start: usize = 0;
+    let mut id = first;
+    while start < names.len()
+        decreases names.len() - start
+    {
+        let mut end = start;
+        while end < names.len() && names[end] != 124
+            decreases names.len() - end
+        {
+            end += 1;
+        }
+        let width = end - start;
+        let mut i: usize = 0;
+        while i < width && i < f.length && names[start + i] == f.path[i]
+            decreases width - i
+        {
+            i += 1;
+        }
+        if i == width {
+            if i == f.length {
+                return if f.kind == 0 && !f.array_table { id } else { INVALID };
+            }
+            if f.path[i] == 46 {
+                return INVALID;
+            }
+        } else if i == f.length && names[start + i] == 46 && (f.kind != 1 || f.array_table) {
+            return INVALID;
+        }
+        start = if end < names.len() { end + 1 } else { end };
+        id += 1;
+    }
+    0
+}
+fn setting(f: &Field) -> usize {
+    let profile = b"profile";
+    if prefix(&profile, 7, &f.path, f.length) && (f.length == 7 || f.path[7] == 46) {
+        return INVALID;
+    }
+    let identity = b"chain|public_key|trusted_peers|genesis.public_key|genesis.expected_hash|genesis.expected_hash_file|sumeragi.role";
+    let a = group(&f, &identity, CHAIN);
+    if a != 0 {
+        return a;
+    }
+    let net = b"network.public_address|network.relay_mode|network.trust_gossip|network.soranet_handshake.trust_gossip|confidential.enabled|confidential.assume_valid|confidential.verifier_backend|crypto.enable_sm_openssl_preview|network.idle_timeout_ms|network.quic_enabled";
+    let b = group(&f, &net, ADDRESS);
+    if b != 0 {
+        return b;
+    }
+    let negotiation = b"network.soranet_handshake.descriptor_commit|network.soranet_handshake.client_capabilities|network.soranet_handshake.relay_capabilities|network.soranet_handshake.kem_id|network.soranet_handshake.kem_suite|network.soranet_handshake.sig_id|network.soranet_handshake.resume_hash";
+    let c = group(&f, &negotiation, DESCRIPTOR);
+    if c != 0 {
+        return c;
+    }
+    let timers = b"network.soranet_handshake.pow.difficulty|network.soranet_handshake.pow.max_future_skew_secs|network.soranet_handshake.pow.min_ticket_ttl_secs|network.soranet_handshake.pow.ticket_ttl_secs|network.soranet_handshake.pow.outbound_mint_capacity|network.soranet_handshake.pow.inbound_verify_capacity|network.soranet_handshake.pow.revocation_store_capacity|network.soranet_handshake.pow.revocation_store_ttl_secs";
+    let d = group(&f, &timers, DIFFICULTY);
+    if d != 0 {
+        return d;
+    }
+    let puzzle = b"network.soranet_handshake.pow.puzzle.memory_kib|network.soranet_handshake.pow.puzzle.time_cost|network.soranet_handshake.pow.puzzle.lanes|network.relay_hub_addresses";
+    group(&f, &puzzle, MEMORY)
+}
+struct Settings {
+    value: Bootstrap,
+    seen: u64,
+    observer: bool,
+    remote_present: bool,
+    network_trust: bool,
+    handshake_trust: bool,
+    needs_hub: bool,
+    has_hub: bool,
+    hash_path: [u8; 4096],
+    hash_len: usize,
+    hash_source: usize,
+    idle_ms: u64,
+    quic: bool,
+    descriptor: bool,
+    client: bool,
+    relay_caps: bool,
+    kem: u8,
+    suite: u8,
+    sig: u8,
+}
+fn empty_address() -> Address {
+    Address { kind: 0, ip: [0u8; 16], host: [0u8; 253], length: 0, port: 0 }
+}
+fn initial(remote_key: &[u8; 48]) -> Settings {
+    let backend = b"pipa-r/pasta";
+    let mut text = [0u8; 256];
+    let mut i: usize = 0;
+    while i < backend.len()
+        decreases backend.len() - i
+    {
+        text[i] = backend[i];
+        i += 1;
+    }
+    let local = empty_address();
+    let remote = empty_address();
+    let mut pinned = [0u8; 48];
+    i = 0;
+    while i < 48
+        decreases 48 - i
+    {
+        pinned[i] = remote_key[i];
+        i += 1;
+    }
+    let value = Bootstrap {
+        local: local,
+        remote: remote,
+        local_key: [0u8; 48],
+        remote_key: pinned,
+        genesis: [0u8; 32],
+        genesis_signer: [0u8; 32],
+        chain: [0u8; 256],
+        chain_len: 0,
+        relay: 0,
+        trust: true,
+        confidential: true,
+        assume_valid: false,
+        verifier: text,
+        verifier_len: backend.len(),
+        sm_preview: false,
+        admission: handshake_config::defaults(),
+        idle_secs: 300,
+    };
+    Settings {
+        value: value,
+        seen: 0,
+        observer: false,
+        remote_present: false,
+        network_trust: true,
+        handshake_trust: true,
+        needs_hub: false,
+        has_hub: false,
+        hash_path: [0u8; 4096],
+        hash_len: 0,
+        hash_source: 0,
+        idle_ms: 300000,
+        quic: false,
+        descriptor: true,
+        client: true,
+        relay_caps: true,
+        kem: 1,
+        suite: 0,
+        sig: 1,
+    }
+}
+fn hex(data: &[u8], s: Span, out: &mut [u8], upper: bool) -> bool {
+    if s.start > s.end || s.end > data.len() || s.end - s.start != out.len() * 2 {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < out.len()
+        decreases out.len() - i
+    {
+        let a = data[s.start + 2 * i];
+        let b = data[s.start + 2 * i + 1];
+        if upper && (a >= 97 || b >= 97) {
+            return false;
+        }
+        let hi = match config_literal::nibble(a) {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        let lo = match config_literal::nibble(b) {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        out[i] = (hi << 4) | lo;
+        i += 1;
+    }
+    true
+}
+fn key(data: &[u8], length: usize, tag: &[u8], out: &mut [u8]) -> bool {
+    if length != tag.len() + 2 * out.len() || !prefix(&tag, tag.len(), &data, length) {
+        return false;
+    }
+    hex(&data, Span { start: tag.len(), end: length }, &mut out, true)
+}
+fn network_id(data: &[u8], length: usize) -> Option<[u8; 32]> {
+    let literal_hash_tag = HASH_TAG;
+
+    if length != 74 {
+        return None;
+    }
+    let body = match config_literal::checked(
+        &data,
+        Span { start: 0, end: length },
+        &literal_hash_tag,
+    ) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let mut out = [0u8; 32];
+    let ok = hex(&data, body, &mut out, true);
+    if ok && (out[31] & 1) == 1 { Some(out) } else { None }
+}
+fn raw_peer(data: &[u8], s: Span, key_out: &mut [u8; 48]) -> Option<Address> {
+    let literal_bls_tag = BLS_TAG;
+
+    let mut entry = [0u8; 512];
+    let entry_length = toml_reader::string(&data, s, &mut entry);
+    let n = match entry_length {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let mut sep = n;
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        if entry[i] == 64 {
+            sep = i;
+        }
+        i += 1;
+    }
+    let typed = key(&entry, sep, &literal_bls_tag, &mut key_out);
+    if !typed || !bls_min_pk::valid_key(&key_out) {
+        return None;
+    }
+    if sep == n {
+        let placeholder = b"0.0.0.0:0";
+        return profile_address::parse(&placeholder, Span { start: 0, end: placeholder.len() });
+    }
+    profile_address::parse(&entry, Span { start: sep + 1, end: n })
+}
+fn peers(data: &[u8], span: Span, v: &mut Settings) -> bool {
+    let mut items = match toml_reader::array(&data, span) {
+        Some(x) => x,
+        None => {
+            return false;
+        }
+    };
+    let mut keys = [0u8; 12288];
+    let mut count: usize = 0;
+    v.remote_present = false;
+    while items.pos < items.end
+        decreases items.end - items.pos
+    {
+        let element = toml_reader::element(&data, &mut items);
+        match element {
+            Some(s) => {
+                if count >= 256 {
+                    return false;
+                }
+                let mut candidate = [0u8; 48];
+                let decoded = raw_peer(&data, s, &mut candidate);
+                let endpoint = match decoded {
+                    Some(x) => x,
+                    None => {
+                        return false;
+                    }
+                };
+                let mut j: usize = 0;
+                while j < count
+                    decreases count - j
+                {
+                    let mut i: usize = 0;
+                    while i < 48 && keys[j * 48 + i] == candidate[i]
+                        decreases 48 - i
+                    {
+                        i += 1;
+                    }
+                    if i == 48 {
+                        return false;
+                    }
+                    j += 1;
+                }
+                let mut i: usize = 0;
+                while i < 48
+                    decreases 48 - i
+                {
+                    keys[count * 48 + i] = candidate[i];
+                    i += 1;
+                }
+                count += 1;
+                if candidate == v.value.remote_key {
+                    v.value.remote = endpoint;
+                    v.remote_present = true;
+                }
+            }
+            None => {
+                if !items.ok {
+                    return false;
+                }
+            }
+        }
+    }
+    items.ok
+}
+fn standard(data: &[u8], length: usize, wanted: &[u8]) -> Option<bool> {
+    if length % 2 != 0 {
+        return None;
+    }
+    let mut same = length == wanted.len();
+    let mut i: usize = 0;
+    while i < length
+        decreases length - i
+    {
+        let d = match config_literal::nibble(data[i]) {
+            Some(v) => v,
+            None => {
+                return None;
+            }
+        };
+        if same {
+            let expected = config_literal::nibble(wanted[i]);
+            if expected != Some(d) {
+                same = false;
+            }
+        }
+        i += 1;
+    }
+    Some(same)
+}
+fn text_setting(id: usize, data: &[u8], span: Span, index: usize, v: &mut Settings) -> bool {
+    let literal_bls_tag = BLS_TAG;
+    let literal_ed_tag = ED_TAG;
+    let literal_mode_assist = MODE_ASSIST;
+    let literal_mode_disabled = MODE_DISABLED;
+    let literal_mode_hub = MODE_HUB;
+    let literal_mode_observer = MODE_OBSERVER;
+    let literal_mode_spoke = MODE_SPOKE;
+    let literal_mode_validator = MODE_VALIDATOR;
+    let literal_standard_client = STANDARD_CLIENT;
+    let literal_standard_descriptor = STANDARD_DESCRIPTOR;
+    let literal_standard_relay = STANDARD_RELAY;
+
+    if id == GENESIS_FILE {
+        let path_length = toml_reader::string(&data, span, &mut v.hash_path);
+        let n = match path_length {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        if n == 0 || n >= 4096 {
+            return false;
+        }
+        v.hash_len = n;
+        v.hash_source = index;
+        return true;
+    }
+    if id == CHAIN {
+        let chain_length = toml_reader::string(&data, span, &mut v.value.chain);
+        let n = match chain_length {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        if !chain_label::valid(&v.value.chain, 0, n) {
+            return false;
+        }
+        v.value.chain_len = n;
+        return true;
+    }
+    if id == VERIFIER {
+        let verifier_length = toml_reader::string(&data, span, &mut v.value.verifier);
+        let n = match verifier_length {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        v.value.verifier_len = n;
+        return true;
+    }
+    let mut text = [0u8; 1024];
+    let text_length = toml_reader::string(&data, span, &mut text);
+    let n = match text_length {
+        Some(x) => x,
+        None => {
+            return false;
+        }
+    };
+    if id == GENESIS_ID {
+        let parsed = network_id(&text, n);
+        v.value.genesis = match parsed {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        return true;
+    }
+    if id == LOCAL_KEY {
+        let ok = key(&text, n, &literal_bls_tag, &mut v.value.local_key);
+        return ok && bls_min_pk::valid_key(&v.value.local_key);
+    }
+    if id == GENESIS_SIGNER {
+        let ok = key(&text, n, &literal_ed_tag, &mut v.value.genesis_signer);
+        return ok && edwards::is_prime_order_key(&v.value.genesis_signer);
+    }
+    if id == ROLE {
+        v.observer = equ(&text, n, &literal_mode_observer);
+        return v.observer || equ(&text, n, &literal_mode_validator);
+    }
+    if id == ADDRESS {
+        let address = profile_address::configured(&text, Span { start: 0, end: n });
+        v.value.local = match address {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        return true;
+    }
+    if id == RELAY {
+        v.needs_hub = equ(&text, n, &literal_mode_spoke) || equ(&text, n, &literal_mode_assist);
+        if equ(&text, n, &literal_mode_hub) {
+            v.value.relay = 1;
+        } else if equ(&text, n, &literal_mode_spoke) {
+            v.value.relay = 2;
+        } else if equ(&text, n, &literal_mode_disabled) || equ(&text, n, &literal_mode_assist) {
+            v.value.relay = 0;
+        } else {
+            return false;
+        }
+        return true;
+    }
+    let mode_mlkem768 = MODE_MLKEM768;
+    let mode_mlkem512 = MODE_MLKEM512;
+    let mode_mlkem1024 = MODE_MLKEM1024;
+    if id == KEM_SUITE {
+        v.suite = if equ(&text, n, &mode_mlkem768) {
+            1u8
+        } else if equ(&text, n, &mode_mlkem512) || equ(&text, n, &mode_mlkem1024) {
+            2u8
+        } else {
+            return false;
+        };
+        return true;
+    }
+    let agrees = if id == DESCRIPTOR {
+        standard(&text, n, &literal_standard_descriptor)
+    } else if id == CLIENT {
+        standard(&text, n, &literal_standard_client)
+    } else if id == RELAY_CAPS {
+        standard(&text, n, &literal_standard_relay)
+    } else {
+        return false;
+    };
+    let matches_standard = match agrees {
+        Some(x) => x,
+        None => {
+            return false;
+        }
+    };
+    if id == DESCRIPTOR {
+        v.descriptor = matches_standard;
+    } else if id == CLIENT {
+        v.client = matches_standard;
+    } else {
+        v.relay_caps = matches_standard;
+    }
+    true
+}
+fn number_setting(id: usize, n: u64, v: &mut Settings) -> bool {
+    if id == IDLE {
+        v.idle_ms = n;
+    } else if id == KEM || id == SIG {
+        if n > 255 {
+            return false;
+        }
+        if id == KEM {
+            v.kem = n as u8;
+        } else {
+            v.sig = n as u8;
+        }
+    } else if id == DIFFICULTY {
+        if n == 0 || n > 65535 {
+            return false;
+        }
+        v.value.admission.difficulty = n as u16;
+    } else if id == SKEW {
+        v.value.admission.max_future_skew_secs = n;
+    } else if id == MIN_TTL {
+        v.value.admission.min_ticket_ttl_secs = n;
+    } else if id == TTL {
+        v.value.admission.ticket_ttl_secs = n;
+    } else if id == REVOCATION_CAP {
+        v.value.admission.revocation_store_capacity = n;
+    } else if id == REVOCATION_TTL {
+        v.value.admission.revocation_store_ttl_secs = n;
+    } else if id == OUTBOUND || id == INBOUND {
+        if n == 0 {
+            return false;
+        }
+        if id == OUTBOUND {
+            v.value.admission.outbound_mint_capacity = n as usize;
+        } else {
+            v.value.admission.inbound_verify_capacity = n as usize;
+        }
+    } else {
+        if n == 0 || n > 4294967295 {
+            return false;
+        }
+        if id == MEMORY {
+            v.value.admission.memory_kib = n as u32;
+        } else if id == TIME {
+            v.value.admission.time_cost = n as u32;
+        } else if id == LANES {
+            v.value.admission.lanes = n as u32;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+fn assign(id: usize, data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
+    if id == HUBS {
+        let mut items = match toml_reader::array(&data, s) {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        v.has_hub = false;
+        while items.pos < items.end
+            decreases items.end - items.pos
+        {
+            let element = toml_reader::element(&data, &mut items);
+            match element {
+                Some(span) => {
+                    let mut name = [0u8; 1024];
+                    let size = toml_reader::string(&data, span, &mut name);
+                    let n = match size {
+                        Some(x) => x,
+                        None => {
+                            return false;
+                        }
+                    };
+                    let a = profile_address::configured(&name, Span { start: 0, end: n });
+                    if a == None {
+                        return false;
+                    }
+                    v.has_hub = true;
+                }
+                None => {
+                    if !items.ok {
+                        return false;
+                    }
+                }
+            }
+        }
+        return items.ok;
+    }
+    if id == TRUSTED {
+        return peers(&data, s, &mut v);
+    }
+    if id == RESUME {
+        return false;
+    }
+    if id == TRUST
+        || id == HANDSHAKE_TRUST
+        || id == CONFIDENTIAL
+        || id == ASSUME_VALID
+        || id == PREVIEW
+        || id == QUIC {
+        let enabled = match toml_reader::boolean(&data, s) {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        if id == TRUST {
+            v.network_trust = enabled;
+        } else if id == HANDSHAKE_TRUST {
+            v.handshake_trust = enabled;
+        } else if id == CONFIDENTIAL {
+            v.value.confidential = enabled;
+        } else if id == ASSUME_VALID {
+            v.value.assume_valid = enabled;
+        } else if id == PREVIEW {
+            v.value.sm_preview = enabled;
+        } else {
+            v.quic = enabled;
+        }
+        return true;
+    }
+    if id == IDLE || id == KEM || id == SIG || id >= DIFFICULTY {
+        let n = match toml_reader::uint(&data, s) {
+            Some(x) => x,
+            None => {
+                return false;
+            }
+        };
+        return number_setting(id, n, &mut v);
+    }
+    text_setting(id, &data, s, index, &mut v)
+}
+fn overlay(data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
+    let mut c = toml_reader::cursor(s.start, s.end);
+    let mut seen = 0u64;
+    while c.pos < c.end
+        decreases c.end - c.pos
+    {
+        let field = toml_reader::next(&data, &mut c);
+        match field {
+            Some(f) => {
+                let id = setting(&f);
+                if id == INVALID {
+                    return false;
+                }
+                if id > 0 {
+                    let bit = 1u64 << (id as u32);
+                    if (seen & bit) != 0 {
+                        return false;
+                    }
+                    seen |= bit;
+                    let ok = assign(id, &data, f.value, index, &mut v);
+                    if !ok {
+                        return false;
+                    }
+                }
+            }
+            None => {
+                if !c.ok {
+                    return false;
+                }
+            }
+        }
+    }
+    v.seen |= seen;
+    c.ok
+}
+fn finish(v: &mut Settings, sources: &source_graph::Sources, paths: &[u8]) -> Option<Bootstrap>
+    uses io
+{
+    let inline = (v.seen & (1u64 << (GENESIS_ID as u32))) != 0;
+    if !v.observer
+        || !v.remote_present
+        || v.value.local_key == v.value.remote_key
+        || v.value.chain_len == 0
+        || v.value.local.length == 0 {
+        return None;
+    }
+    if (v.seen & (1u64 << (LOCAL_KEY as u32))) == 0
+        || (v.seen & (1u64 << (GENESIS_SIGNER as u32))) == 0
+        || inline == (v.hash_len > 0) {
+        return None;
+    }
+    if v.value.sm_preview
+        || (v.needs_hub && !v.has_hub)
+        || v.quic
+        || !v.descriptor
+        || !v.client
+        || !v.relay_caps
+        || v.sig != 1
+        || (if v.suite != 0 { v.suite } else { v.kem }) != 1 {
+        return None;
+    }
+    if !handshake_config::valid(&v.value.admission)
+        || v.value.admission.ticket_ttl_secs > 4294967295 {
+        return None;
+    }
+    let secs = v.idle_ms / 1000;
+    if secs > 4294967295 {
+        return None;
+    }
+    v.value.idle_secs = if secs == 0 { 1u32 } else { secs as u32 };
+    v.value.trust = v.network_trust && v.handshake_trust;
+    if !inline {
+        let mut parent = [0u8; 4096];
+        let origin_length = source_graph::origin(&sources, &paths, v.hash_source, &mut parent);
+        let n = match origin_length {
+            Some(x) => x,
+            None => {
+                return None;
+            }
+        };
+        let mut path = [0u8; 4096];
+        let joined_length = source_graph::relative(&parent, n, &v.hash_path, v.hash_len, &mut path);
+        let used = match joined_length {
+            Some(x) => x,
+            None => {
+                return None;
+            }
+        };
+        let mut raw = [0u8; 75];
+        let count = source_graph::public_file(&path, used, &mut raw);
+        if count != Some(75usize) || raw[74] != 10 {
+            return None;
+        }
+        v.value.genesis = match network_id(&raw, 74) {
+            Some(x) => x,
+            None => {
+                return None;
+            }
+        };
+    }
+    Some(v.value)
+}
+fn decode(
+    data: &[u8],
+    sources: &source_graph::Sources,
+    paths: &[u8],
+    key: &[u8; 48],
+) -> Option<Bootstrap>
+    uses io
+{
+    let mut settings = initial(&key);
+    let mut i: usize = 0;
+    while i < sources.count
+        decreases sources.count - i
+    {
+        let index = sources.order[i] as usize;
+        let ok = overlay(
+            &data,
+            Span { start: sources.starts[index], end: sources.ends[index] },
+            index,
+            &mut settings,
+        );
+        if !ok {
+            return None;
+        }
+        i += 1;
+    }
+    finish(&mut settings, &sources, &paths)
+}
+fn read_with(
+    path: &[u8],
+    length: usize,
+    remote_key: &[u8; 48],
+    arena: &mut [u8],
+    paths: &mut [u8],
+) -> Option<Bootstrap>
+    uses io
+{
+    let graph = source_graph::read(&path, length, &mut arena, &mut paths);
+    let public = match graph {
+        Some(sources) => decode(&arena, &sources, &paths, &remote_key),
+        None => None,
+    };
+    let a = zeroize::bytes(&mut arena);
+    let b = zeroize::bytes(&mut paths);
+    if a == 0 && b == 0 { public } else { None }
+}
+pub fn read(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<Bootstrap> {
+    read_with(&path, length, &remote_key, &mut scratch_bytes(8388608), &mut scratch_bytes(262144))
+}
+
+#[test]
+fn selected_fields_cannot_hide_in_inline_or_array_tables() {
+    let pin = [0u8; 48];
+    let mut values = initial(&pin);
+    let inline = b"network={trust_gossip=false}";
+    let ok_inline = overlay(&inline, Span { start: 0, end: inline.len() }, 0, &mut values);
+    let repeated = b"[[network]]\ntrust_gossip=false";
+    let ok_array = overlay(&repeated, Span { start: 0, end: repeated.len() }, 0, &mut values);
+    let invalid_type = b"[network]\ntrust_gossip=1";
+    let ok_type = overlay(
+        &invalid_type,
+        Span { start: 0, end: invalid_type.len() },
+        0,
+        &mut values,
+    );
+    let valid = b"[network]\ntrust_gossip=false";
+    let ok = overlay(&valid, Span { start: 0, end: valid.len() }, 0, &mut values);
+    assert !ok_inline && !ok_array && !ok_type && ok && !values.network_trust;
+}
+
+#[test]
+fn operators_select_a_marked_network_identity_with_a_checked_literal() {
+    let correct = b"hash:0000000000000000000000000000000000000000000000000000000000000001#C50E";
+    let id = network_id(&correct, correct.len());
+    let mut wanted = [0u8; 32];
+    wanted[31] = 1;
+    let bad = b"hash:0000000000000000000000000000000000000000000000000000000000000001#C50F";
+    let mismatch = network_id(&bad, bad.len());
+    assert id == Some(wanted) && mismatch == None;
+}

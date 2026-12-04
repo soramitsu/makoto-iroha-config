@@ -1,0 +1,12 @@
+[package]
+name="operator_vectors"
+version="0.1.0"
+edition="2027"
+[toolchain]
+makoto="0.1.0"
+[capabilities]
+io=true
+[dependencies]
+iroha_config={path="../.."}
+iroha_config_base={path="../../../iroha_config_base"}
+hex={path="../../../hex"}
