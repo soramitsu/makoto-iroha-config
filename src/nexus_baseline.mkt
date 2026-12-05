@@ -23,23 +23,6 @@ fn marked(domain: &[u8], projection: &[u8]) -> [u8; 32] {
     bytes[31] |= 1;
     bytes
 }
-fn catalog_field() -> [u8; 33] {
-    let domain = b"iroha:nexus:configured-lane-catalog:v1\x00";
-    // The stock configured catalog contains one default lane in data space zero.
-    // This is LaneCatalog::consensus_projection().encode(), including its policies.
-    let projection = b"\x04\x01\x00\x00\x00\x54\x01\x00\x00\x00\x00\x00\x00\x00\x4b\x02\x01\x00\x05\x04\x00\x00\x00\x00\x08\x07\x64\x65\x66\x61\x75\x6c\x74\x05\x04\x00\x00\x00\x00\x09\x08\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
-    let hash = marked(&domain, &projection);
-    let mut field = [0u8; 33];
-    field[0] = 32;
-    let mut i: usize = 0;
-    while i < 32
-        decreases 32 - i
-    {
-        field[i + 1] = hash[i];
-        i += 1;
-    }
-    field
-}
 fn manifest_field() -> [u8; 67] {
     let domain = b"iroha:nexus:lane-manifest-source-set:v1\x00";
     // Release version one, an empty vector of sources and no governance overlay.
@@ -60,8 +43,13 @@ fn manifest_field() -> [u8; 67] {
     }
     field
 }
+pub fn set_catalog(policy: &mut Policy, prefix: &configured_catalog::Prefix) {
+    policy.catalog_prefix = configured_catalog::resume(&prefix);
+}
 pub fn defaults() -> Policy {
+    let stock = configured_catalog::default_prefix();
     Policy {
+        catalog_prefix: configured_catalog::resume(&stock),
         slot_ms: 1,
         max_clock_skew_ms: 0,
         proof_cache_ttl_slots: 1,
@@ -146,15 +134,7 @@ pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]> {
         sizes[p + 1 + i] = inner[i];
         i += 1;
     }
-    let mut hash = Digest { state: blake2::start(), valid: true };
-    let domain = b"iroha:nexus:consensus-policy:v1\x00";
-    add(&mut hash, &domain);
-    let version = b"\x01\x01";
-    add(&mut hash, &version);
-    let configured_lane_catalog_hash = catalog_field();
-    add(&mut hash, &configured_lane_catalog_hash);
-    let dataspaces = b"\x22\x01\x00\x00\x00\x00\x00\x00\x00\x19\x08\x00\x00\x00\x00\x00\x00\x00\x00\x0a\x09\x75\x6e\x69\x76\x65\x72\x73\x61\x6c\x04\x01\x00\x00\x00";
-    add(&mut hash, &dataspaces);
+    let mut hash = Digest { state: policy.catalog_prefix, valid: true };
     let dataspace_fee_sponsor_program_ids = b"\x08\x00\x00\x00\x00\x00\x00\x00\x00";
     add(&mut hash, &dataspace_fee_sponsor_program_ids);
     let routing = b"\x17\x04\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";

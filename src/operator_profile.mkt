@@ -136,6 +136,7 @@ fn setting(f: &Field) -> usize {
     group(&f, &puzzle, MEMORY)
 }
 struct Settings {
+    catalog: configured_catalog::Catalog,
     value: Bootstrap,
     issue: PolicyIssue,
     policy: nexus_baseline::Policy,
@@ -203,6 +204,7 @@ fn initial(remote_key: &[u8; 48]) -> Settings {
         idle_secs: 300,
     };
     Settings {
+        catalog: configured_catalog::new(),
         value: value,
         issue: PolicyIssue::Known,
         policy: nexus_baseline::defaults(),
@@ -820,17 +822,7 @@ fn classify(data: &[u8], f: &Field, v: &mut Settings) {
     let count = b"nexus.lane_count";
     let lanes = b"nexus.lane_catalog";
     let spaces = b"nexus.dataspace_catalog";
-    if equ(&f.path, f.length, &count) {
-        let n = toml_reader::uint(&data, f.value);
-        if n != Some(1u64) {
-            issue(&mut v, PolicyIssue::Catalog);
-        }
-        return;
-    }
-    if path_under(&f, &lanes) || path_under(&f, &spaces) {
-        issue(&mut v, PolicyIssue::Catalog);
-        return;
-    }
+    if equ(&f.path, f.length, &count) || path_under(&f, &lanes) || path_under(&f, &spaces) { return; }
     let registry = b"nexus.registry";
     if path_under(&f, &registry) {
         issue(&mut v, PolicyIssue::Registry);
@@ -909,6 +901,7 @@ fn classify(data: &[u8], f: &Field, v: &mut Settings) {
 
 fn overlay(data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
     let mut c = toml_reader::cursor(s.start, s.end);
+    configured_catalog::begin_source(&mut v.catalog);
     let mut seen = 0u64;
     while c.pos < c.end
         decreases c.end - c.pos
@@ -916,6 +909,8 @@ fn overlay(data: &[u8], s: Span, index: usize, v: &mut Settings) -> bool {
         let field = toml_reader::next(&data, &mut c);
         match field {
             Some(f) => {
+                let allowed = configured_catalog::field(&data, &f, &mut v.catalog);
+                if !allowed { issue(&mut v, PolicyIssue::Catalog); }
                 classify(&data, &f, &mut v);
                 let id = setting(&f);
                 if id == INVALID {
@@ -1035,6 +1030,11 @@ fn decode(
         }
         i += 1;
     }
+    let prefix = configured_catalog::policy_prefix(&data, &mut settings.catalog);
+    match prefix {
+        Some(p) => { nexus_baseline::set_catalog(&mut settings.policy, &p); }
+        None => { issue(&mut settings, PolicyIssue::Catalog); }
+    }
     if settings.compliance_enabled {
         issue(&mut settings, PolicyIssue::Compliance);
     }
@@ -1136,7 +1136,8 @@ fn inherited_policy_sources_cannot_hide_an_alternate_manifest_or_crypto_selectio
     let mut nested = initial(&pin);
     let table = b"[[nexus.lane_catalog]]";
     let a = overlay(&table, Span { start: 0, end: table.len() }, 0, &mut nested);
-    assert a && nested.issue == PolicyIssue::Catalog;
+    let required = configured_catalog::policy_prefix(&table,&mut nested.catalog);
+    assert a && required == None;
     let mut crypto = initial(&pin);
     let policy = b"[crypto.curves]\nallowed_curve_ids=[1]";
     let b = overlay(&policy, Span { start: 0, end: policy.len() }, 0, &mut crypto);

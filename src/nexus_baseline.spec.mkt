@@ -2,6 +2,7 @@ use payload::Span;
 /// Locally configured SORA Nexus AXT, staking, shared lease, commit and compliance policy.
 #[derive(Copy)]
 pub struct Policy {
+    catalog_prefix: blake2::Stream,
     pub slot_ms: u64,
     pub max_clock_skew_ms: u64,
     pub proof_cache_ttl_slots: u64,
@@ -14,10 +15,11 @@ pub struct Policy {
     pub commit_window_slots: u16,
 }
 pub fn defaults() -> Policy;
+/// Select the validated, source-bound lane catalog and data space commitment.
+pub fn set_catalog(policy: &mut Policy, prefix: &configured_catalog::Prefix);
 /// Apply the same clock, cache and replay-retention constraints as the Rust owner.
 pub fn valid(policy: Policy) -> bool;
-/// Commit the exact authenticated bare RootFeePolicy span under the default
-/// configured Global catalog, empty manifest registry and disabled compliance.
+/// Commit the exact authenticated bare RootFeePolicy span under the configured lane and data space catalogs, empty manifest registry and disabled compliance.
 /// Callers selecting this baseline from configuration must obtain it through
 /// operator_profile::read_policy and authenticate the fee original separately.
 pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]>;

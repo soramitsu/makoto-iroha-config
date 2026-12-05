@@ -7,7 +7,7 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["handshake_config", "nexus_baseline", "operator_profile"]
+modules = ["handshake_config", "nexus_baseline", "configured_catalog", "operator_profile"]
 
 [dependencies]
 blake2 = { path = "../blake2" }

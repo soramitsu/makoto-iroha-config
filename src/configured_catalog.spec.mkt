@@ -1,0 +1,68 @@
+use payload::Span;
+use toml_reader::Field;
+
+#[derive(Copy)]
+struct Lane {
+    alias: Span,
+    space: Span,
+    id: u32,
+    shard: u64,
+    owner: u64,
+    visibility: u8,
+}
+#[derive(Copy)]
+struct Space {
+    alias: Span,
+    derived: u64,
+    has_derived: bool,
+    declared: u64,
+    has_declared: bool,
+    id: u64,
+    faults: u32,
+}
+struct LaneRows {
+    alias_start: [usize; 1024],
+    alias_end: [usize; 1024],
+    space_start: [usize; 1024],
+    space_end: [usize; 1024],
+    id: [u32; 1024],
+    shard: [u64; 1024],
+    owner: [u64; 1024],
+    visibility: [u8; 1024],
+}
+struct SpaceRows {
+    alias_start: [usize; 1024],
+    alias_end: [usize; 1024],
+    derived: [u64; 1024],
+    has_derived: [bool; 1024],
+    declared: [u64; 1024],
+    has_declared: [bool; 1024],
+    id: [u64; 1024],
+    faults: [u32; 1024],
+}
+/// Original source spans for the current configuration layers. They never escape the graph reader.
+pub struct Catalog {
+    lanes: LaneRows,
+    spaces: SpaceRows,
+    lane_rows: usize,
+    space_rows: usize,
+    count: u32,
+    active: u8,
+    new_lanes: bool,
+    new_spaces: bool,
+}
+/// Opaque continuation of the SORA Nexus policy hash through both configured catalogs.
+#[derive(Copy)]
+pub struct Prefix {
+    state: blake2::Stream,
+}
+pub fn resume(prefix: &Prefix) -> blake2::Stream;
+/// Stock default lane zero and universal data space with the same encoding as explicit rows.
+pub fn default_prefix() -> Prefix;
+/// Start from the stock default namespace; explicit arrays replace their inherited array.
+pub fn new() -> Catalog;
+pub fn begin_source(catalog: &mut Catalog);
+/// Process one source field. Unsupported catalog layouts refuse the complete profile.
+pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool;
+/// Validate and encode the sorted configured lane and data space catalogs using the same original source arena passed to field.
+pub fn policy_prefix(data: &[u8], catalog: &mut Catalog) -> Option<Prefix>;
