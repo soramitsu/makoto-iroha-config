@@ -21,7 +21,8 @@ pub struct Bootstrap {
 }
 /// Read a custom observer-role node configuration and select its trusted source by exact public key.
 pub fn read(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<Bootstrap>
-    uses io;
+    uses fs, alloc
+    ensures length == 0 || length >= 4096 || length > path.len() ==> result == None;
 
 /// Which local inputs still need a consensus-policy encoder.
 pub enum PolicyIssue {
@@ -54,4 +55,47 @@ pub struct PolicyBootstrap {
 /// Read public operator settings, Global policy defaults and AXT overrides.
 /// An unsupported policy selection retains a precise reason in the result.
 pub fn read_policy(path: &[u8], length: usize, remote_key: &[u8; 48]) -> Option<PolicyBootstrap>
-    uses io;
+    uses fs, alloc
+    ensures length == 0 || length >= 4096 || length > path.len() ==> result == None;
+
+// A malformed path cannot yield a node or policy, even with a matching key.
+const EXAMPLE_ENDPOINT: profile_address::Address = profile_address::Address {
+    kind: 2, ip: [0u8; 16], host: [97u8; 253], length: 1, port: 8080,
+};
+const EXAMPLE_NODE: Bootstrap = Bootstrap {
+    local: EXAMPLE_ENDPOINT,
+    remote: EXAMPLE_ENDPOINT,
+    local_key: [0u8; 48],
+    remote_key: [1u8; 48],
+    genesis: [0u8; 32],
+    genesis_signer: [0u8; 32],
+    chain: [0u8; 256],
+    chain_len: 0,
+    relay: 0,
+    trust: false,
+    confidential: false,
+    assume_valid: false,
+    verifier: [0u8; 256],
+    verifier_len: 0,
+    sm_preview: false,
+    admission: handshake_config::Admission {
+        memory_kib: 65536, time_cost: 2, lanes: 1, difficulty: 6,
+        max_future_skew_secs: 300, min_ticket_ttl_secs: 30, ticket_ttl_secs: 300,
+        outbound_mint_capacity: 3, inbound_verify_capacity: 3,
+        revocation_store_capacity: 8192, revocation_store_ttl_secs: 900,
+    },
+    idle_secs: 30,
+};
+spec fn example_policy() -> PolicyBootstrap {
+    PolicyBootstrap {
+    node: EXAMPLE_NODE,
+    discriminant: 0,
+    policy: nexus_baseline::stock_around(blake2::initial_stream()),
+    issue: PolicyIssue::Known,
+    }
+}
+
+example read([], 0, [1u8; 48]) admits None;
+example read(b"x", 2, [1u8; 48]) forbids Some(EXAMPLE_NODE);
+example read_policy(b"x", 2, [1u8; 48]) admits None;
+example read_policy([], 0, [1u8; 48]) forbids Some(example_policy());

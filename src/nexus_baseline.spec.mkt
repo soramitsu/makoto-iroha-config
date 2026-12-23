@@ -14,12 +14,103 @@ pub struct Policy {
     pub lease_drain_ms: u64,
     pub commit_window_slots: u16,
 }
-pub fn defaults() -> Policy;
+/// The stock settings around one catalog continuation, for contracts.
+pub spec fn stock_around(catalog: blake2::Stream) -> Policy {
+    Policy {
+        catalog_prefix: catalog,
+        slot_ms: 1,
+        max_clock_skew_ms: 0,
+        proof_cache_ttl_slots: 1,
+        replay_retention_slots: 128,
+        compliance_audit_only: true,
+        public_validator_mode: 0,
+        restricted_validator_mode: 1,
+        max_validators: 32,
+        lease_drain_ms: 5000,
+        commit_window_slots: 2,
+    }
+}
+/// Every setting is the stock one, whichever catalogs are committed.
+pub spec fn stock(policy: Policy) -> bool {
+    policy == stock_around(policy.catalog_prefix)
+}
+#[contract_model("sha256:c62ef6eea9ab5754e9e6142d3f298cbf190a9f2c62fe59e007443d332d693199")]
+pub fn defaults() -> Policy
+    ensures stock(result);
+// The same settings around another catalog continuation.
+spec fn recatalogued(policy: Policy, catalog: blake2::Stream) -> Policy {
+    Policy {
+        catalog_prefix: catalog,
+        slot_ms: policy.slot_ms,
+        max_clock_skew_ms: policy.max_clock_skew_ms,
+        proof_cache_ttl_slots: policy.proof_cache_ttl_slots,
+        replay_retention_slots: policy.replay_retention_slots,
+        compliance_audit_only: policy.compliance_audit_only,
+        public_validator_mode: policy.public_validator_mode,
+        restricted_validator_mode: policy.restricted_validator_mode,
+        max_validators: policy.max_validators,
+        lease_drain_ms: policy.lease_drain_ms,
+        commit_window_slots: policy.commit_window_slots,
+    }
+}
 /// Select the validated, source-bound lane catalog and data space commitment.
-pub fn set_catalog(policy: &mut Policy, prefix: &configured_catalog::Prefix);
+pub fn set_catalog(policy: &mut Policy, prefix: &configured_catalog::Prefix)
+    ensures policy == recatalogued(old(policy), configured_catalog::continuation(prefix));
 /// Apply the same clock, cache and replay-retention constraints as the Rust owner.
-pub fn valid(policy: Policy) -> bool;
+pub fn valid(policy: Policy) -> bool
+    ensures result == (policy.slot_ms >= 1
+        && policy.slot_ms <= 600000
+        && policy.max_clock_skew_ms <= 60000
+        && policy.max_clock_skew_ms <= policy.slot_ms
+        && policy.proof_cache_ttl_slots >= 1
+        && policy.proof_cache_ttl_slots <= 64
+        && policy.replay_retention_slots >= 1
+        && policy.replay_retention_slots <= 4096
+        && policy.public_validator_mode <= 1
+        && policy.restricted_validator_mode <= 1
+        && policy.max_validators >= 1
+        && policy.max_validators <= 128
+        && policy.commit_window_slots >= 1);
 /// Commit the exact authenticated bare RootFeePolicy span under the configured lane and data space catalogs, empty manifest registry and disabled compliance.
 /// Callers selecting this baseline from configuration must obtain it through
 /// operator_profile::read_policy and authenticate the fee original separately.
-pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]>;
+pub fn digest(fee: &[u8], body: Span, policy: Policy) -> Option<[u8; 32]>
+    ensures body.start >= body.end || body.end > fee.len() ==> result == None;
+
+// Clock skew is bounded both absolutely and by the slot length.
+spec fn global_policy() -> Policy {
+    stock_around(blake2::initial_stream())
+}
+spec fn excess_skew() -> Policy {
+    let policy = global_policy();
+    Policy {
+        catalog_prefix: policy.catalog_prefix,
+        slot_ms: policy.slot_ms,
+        max_clock_skew_ms: 2,
+        proof_cache_ttl_slots: policy.proof_cache_ttl_slots,
+        replay_retention_slots: policy.replay_retention_slots,
+        compliance_audit_only: policy.compliance_audit_only,
+        public_validator_mode: policy.public_validator_mode,
+        restricted_validator_mode: policy.restricted_validator_mode,
+        max_validators: policy.max_validators,
+        lease_drain_ms: policy.lease_drain_ms,
+        commit_window_slots: policy.commit_window_slots,
+    }
+}
+
+example defaults() == stock_around(configured_catalog::stock_stream());
+example defaults() != excess_skew();
+example set_catalog(
+    global_policy() => stock_around(configured_catalog::stock_stream()),
+    configured_catalog::prefix_at(configured_catalog::stock_stream()),
+);
+example set_catalog(
+    global_policy() => global_policy(),
+    configured_catalog::prefix_at(configured_catalog::stock_stream()),
+) != ();
+example valid(global_policy()) == true;
+example valid(excess_skew()) != true;
+
+// An empty or truncated payload cannot yield a commitment.
+example digest([7], Span { start: 1, end: 1 }, global_policy()) == None;
+example digest([7], Span { start: 0, end: 2 }, global_policy()) != Some([0u8; 32]);

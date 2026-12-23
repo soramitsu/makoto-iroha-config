@@ -14,12 +14,34 @@ fn add(h: &mut Digest, bytes: &[u8]) {
     let length = bytes.len();
     add_range(&mut h, &bytes, 0, length);
 }
-fn marked(domain: &[u8], projection: &[u8]) -> [u8; 32] {
-    let mut h = Digest { state: blake2::start(), valid: true };
-    add(&mut h, &domain);
-    add(&mut h, &projection);
-    assert h.valid;
-    let mut bytes = blake2::finish(&h.state);
+// The two fixed projections fit in two Blake2b blocks with their domains.
+// Hash the exact initialized prefix so the checked call exposes both bounds.
+fn marked(domain: &[u8], projection: &[u8]) -> [u8; 32]
+    requires domain.len() + projection.len() <= 256
+{
+    let mut input = [0u8; 256];
+    let mut i: usize = 0;
+    while i < domain.len()
+        invariant i <= domain.len()
+        invariant forall |j in 0..i| input[j] == domain[j]
+        decreases domain.len() - i
+    {
+        input[i] = domain[i];
+        i += 1;
+    }
+    let mut k: usize = 0;
+    while k < projection.len()
+        invariant k <= projection.len()
+        invariant forall |j in 0..domain.len()| input[j] == domain[j]
+        invariant forall |j in 0..k| input[domain.len() + j] == projection[j]
+        decreases projection.len() - k
+    {
+        input[domain.len() + k] = projection[k];
+        k += 1;
+    }
+    let mut bytes = [0u8; 32];
+    let valid = blake2::blake2b_prefix(&input, domain.len() + projection.len(), &mut bytes);
+    assert valid;
     bytes[31] |= 1;
     bytes
 }
@@ -62,20 +84,43 @@ pub fn defaults() -> Policy {
         commit_window_slots: 2,
     }
 }
-pub fn valid(policy: Policy) -> bool {
+fn clock_valid(policy: Policy) -> bool
+    ensures result == (policy.slot_ms >= 1
+        && policy.slot_ms <= 600000
+        && policy.max_clock_skew_ms <= 60000
+        && policy.max_clock_skew_ms <= policy.slot_ms)
+{
     policy.slot_ms >= 1
         && policy.slot_ms <= 600000
         && policy.max_clock_skew_ms <= 60000
         && policy.max_clock_skew_ms <= policy.slot_ms
-        && policy.proof_cache_ttl_slots >= 1
+}
+fn retention_valid(policy: Policy) -> bool
+    ensures result == (policy.proof_cache_ttl_slots >= 1
+        && policy.proof_cache_ttl_slots <= 64
+        && policy.replay_retention_slots >= 1
+        && policy.replay_retention_slots <= 4096)
+{
+    policy.proof_cache_ttl_slots >= 1
         && policy.proof_cache_ttl_slots <= 64
         && policy.replay_retention_slots >= 1
         && policy.replay_retention_slots <= 4096
-        && policy.public_validator_mode <= 1
+}
+fn validators_valid(policy: Policy) -> bool
+    ensures result == (policy.public_validator_mode <= 1
+        && policy.restricted_validator_mode <= 1
+        && policy.max_validators >= 1
+        && policy.max_validators <= 128
+        && policy.commit_window_slots >= 1)
+{
+    policy.public_validator_mode <= 1
         && policy.restricted_validator_mode <= 1
         && policy.max_validators >= 1
         && policy.max_validators <= 128
         && policy.commit_window_slots >= 1
+}
+pub fn valid(policy: Policy) -> bool {
+    clock_valid(policy) && retention_valid(policy) && validators_valid(policy)
 }
 fn axt_field(policy: Policy) -> [u8; 37] {
     let mut bytes = [0u8; 37];

@@ -1,66 +1,86 @@
-fn empty_lane_rows() -> LaneRows {
+fn empty_lane_rows() -> LaneRows
+    ensures result == (LaneRows {
+        names: [0usize; 4096], id: [0u32; 1024], numbers: [0u64; 2048], visibility: [0u8; 1024],
+    })
+{
     LaneRows {
-        alias_start: [0usize; 1024],
-        alias_end: [0usize; 1024],
-        space_start: [0usize; 1024],
-        space_end: [0usize; 1024],
+        names: [0usize; 4096],
         id: [0u32; 1024],
-        shard: [0u64; 1024],
-        owner: [0u64; 1024],
+        numbers: [0u64; 2048],
         visibility: [0u8; 1024],
     }
 }
-fn lane_at(rows: &LaneRows, i: usize) -> Lane {
+// A name kept by `label`: ordered, at most 512 bytes and inside its source.
+spec fn kept(s: Span, len: int) -> bool {
+    s.start <= s.end && s.end - s.start <= 512 && s.end <= len
+}
+// The same test at run time. Only `label` writes names, so a stored row never fails it.
+fn retained(s: Span, len: usize) -> bool
+    ensures result == kept(s, len as int)
+{
+    s.start <= s.end && s.end - s.start <= 512 && s.end <= len
+}
+fn lane_at(rows: &LaneRows, i: usize) -> Lane
+    requires i < 1024
+{
     Lane {
-        alias: Span { start: rows.alias_start[i], end: rows.alias_end[i] },
-        space: Span { start: rows.space_start[i], end: rows.space_end[i] },
+        alias: Span { start: rows.names[4 * i], end: rows.names[4 * i + 1] },
+        space: Span { start: rows.names[4 * i + 2], end: rows.names[4 * i + 3] },
         id: rows.id[i],
-        shard: rows.shard[i],
-        owner: rows.owner[i],
+        shard: rows.numbers[2 * i],
+        owner: rows.numbers[2 * i + 1],
         visibility: rows.visibility[i],
     }
 }
-fn put_lane(rows: &mut LaneRows, i: usize, row: Lane) {
-    rows.alias_start[i] = row.alias.start;
-    rows.alias_end[i] = row.alias.end;
-    rows.space_start[i] = row.space.start;
-    rows.space_end[i] = row.space.end;
+fn put_lane(rows: &mut LaneRows, i: usize, row: Lane)
+    requires i < 1024
+{
+    rows.names[4 * i] = row.alias.start;
+    rows.names[4 * i + 1] = row.alias.end;
+    rows.names[4 * i + 2] = row.space.start;
+    rows.names[4 * i + 3] = row.space.end;
     rows.id[i] = row.id;
-    rows.shard[i] = row.shard;
-    rows.owner[i] = row.owner;
+    rows.numbers[2 * i] = row.shard;
+    rows.numbers[2 * i + 1] = row.owner;
     rows.visibility[i] = row.visibility;
 }
-fn empty_space_rows() -> SpaceRows {
+fn empty_space_rows() -> SpaceRows
+    ensures result == (SpaceRows {
+        names: [0usize; 2048], numbers: [0u64; 3072], has_derived: [false; 1024],
+        has_declared: [false; 1024], faults: [0u32; 1024],
+    })
+{
     SpaceRows {
-        alias_start: [0usize; 1024],
-        alias_end: [0usize; 1024],
-        derived: [0u64; 1024],
+        names: [0usize; 2048],
+        numbers: [0u64; 3072],
         has_derived: [false; 1024],
-        declared: [0u64; 1024],
         has_declared: [false; 1024],
-        id: [0u64; 1024],
         faults: [0u32; 1024],
     }
 }
-fn space_at(rows: &SpaceRows, i: usize) -> Space {
+fn space_at(rows: &SpaceRows, i: usize) -> Space
+    requires i < 1024
+{
     Space {
-        alias: Span { start: rows.alias_start[i], end: rows.alias_end[i] },
-        derived: rows.derived[i],
+        alias: Span { start: rows.names[2 * i], end: rows.names[2 * i + 1] },
+        derived: rows.numbers[3 * i],
         has_derived: rows.has_derived[i],
-        declared: rows.declared[i],
+        declared: rows.numbers[3 * i + 1],
         has_declared: rows.has_declared[i],
-        id: rows.id[i],
+        id: rows.numbers[3 * i + 2],
         faults: rows.faults[i],
     }
 }
-fn put_space(rows: &mut SpaceRows, i: usize, row: Space) {
-    rows.alias_start[i] = row.alias.start;
-    rows.alias_end[i] = row.alias.end;
-    rows.derived[i] = row.derived;
+fn put_space(rows: &mut SpaceRows, i: usize, row: Space)
+    requires i < 1024
+{
+    rows.names[2 * i] = row.alias.start;
+    rows.names[2 * i + 1] = row.alias.end;
+    rows.numbers[3 * i] = row.derived;
     rows.has_derived[i] = row.has_derived;
-    rows.declared[i] = row.declared;
+    rows.numbers[3 * i + 1] = row.declared;
     rows.has_declared[i] = row.has_declared;
-    rows.id[i] = row.id;
+    rows.numbers[3 * i + 2] = row.id;
     rows.faults[i] = row.faults;
 }
 fn none_span() -> Span {
@@ -104,7 +124,10 @@ pub fn begin_source(catalog: &mut Catalog) {
     catalog.new_lanes = false;
     catalog.new_spaces = false;
 }
-fn size(s: Span) -> usize {
+fn size(s: Span) -> usize
+    requires s.start <= s.end
+    ensures result as int == s.end - s.start
+{
     s.end - s.start
 }
 fn same(a: &[u8], at: usize, b: &[u8], bt: usize, len: usize) -> bool {
@@ -122,12 +145,19 @@ fn same(a: &[u8], at: usize, b: &[u8], bt: usize, len: usize) -> bool {
     }
     true
 }
-fn eq_text(data: &[u8], name: Span, b: &[u8]) -> bool {
+fn eq_text(data: &[u8], name: Span, b: &[u8]) -> bool
+    requires name.start <= name.end
+{
     size(name) == b.len() && same(&data, name.start, &b, 0, b.len())
 }
 // Retain normalized source ranges only for plain printable ASCII literals. Other valid TOML
 // spellings require a canonical UTF-8 string owner before they can produce a handshake policy.
-fn label(data: &[u8], s: Span) -> Option<Span> {
+fn label(data: &[u8], s: Span) -> Option<Span>
+    ensures match result {
+        Some(name) => kept(name, data.len() as int),
+        None => true,
+    }
+{
     if s.end > data.len() || s.start > s.end || size(s) < 2 {
         return None;
     }
@@ -138,11 +168,13 @@ fn label(data: &[u8], s: Span) -> Option<Span> {
     let mut x = s.start + 1;
     let mut y = s.end - 1;
     while x < y && data[x] == 32
+        invariant x <= y && y < data.len()
         decreases y - x
     {
         x += 1;
     }
     while y > x && data[y - 1] == 32
+        invariant x <= y && y < data.len()
         decreases y - x
     {
         y -= 1;
@@ -152,6 +184,7 @@ fn label(data: &[u8], s: Span) -> Option<Span> {
     }
     let mut i = x;
     while i < y
+        invariant x <= y && y < data.len() && y - x <= 512
         decreases y - i
     {
         let b = data[i];
@@ -172,6 +205,7 @@ fn empty(data: &[u8], s: Span, left: u8, right: u8) -> bool {
     }
     let mut i = s.start + 1;
     while i < s.end - 1
+        invariant 2 <= s.end && s.end <= data.len()
         decreases s.end - 1 - i
     {
         let b = data[i];
@@ -182,7 +216,9 @@ fn empty(data: &[u8], s: Span, left: u8, right: u8) -> bool {
     }
     true
 }
-fn nibble(b: u8) -> Option<u8> {
+fn nibble(b: u8) -> Option<u8>
+    ensures match result { Some(x) => x < 16, None => true }
+{
     if b >= 48 && b <= 57 {
         return Some(b - 48);
     }
@@ -194,9 +230,12 @@ fn nibble(b: u8) -> Option<u8> {
     }
     None
 }
-fn manifest(data: &[u8], name: Span) -> Option<u64> {
+fn manifest(data: &[u8], name: Span) -> Option<u64>
+    requires kept(name, data.len() as int)
+{
     let mut at = name.start;
     while name.end - at >= 2 && data[at] == 48 && data[at + 1] == 120
+        invariant at <= name.end && name.end <= data.len()
         decreases name.end - at
     {
         at += 2;
@@ -207,6 +246,7 @@ fn manifest(data: &[u8], name: Span) -> Option<u64> {
     let mut id: u64 = 0;
     let mut i: usize = 0;
     while i < 32
+        invariant at + 64 == name.end && name.end <= data.len()
         decreases 32 - i
     {
         let hi = match nibble(data[at + 2 * i]) {
@@ -228,7 +268,9 @@ fn manifest(data: &[u8], name: Span) -> Option<u64> {
     }
     Some(id)
 }
-fn key(f: &Field, start: usize, k: &[u8]) -> bool {
+fn key(f: &Field, start: usize, k: &[u8]) -> bool
+    ensures result ==> start <= f.length && f.length - start == k.len()
+{
     start <= f.length && f.length - start == k.len() && same(&f.path, start, &k, 0, k.len())
 }
 fn lane_setting(data: &[u8], f: &Field, at: usize, row: &mut Lane) -> bool {
@@ -351,10 +393,12 @@ fn space_setting(data: &[u8], f: &Field, at: usize, row: &mut Space) -> bool {
     }
     false
 }
-fn family(f: &Field, base: &[u8]) -> bool {
+fn family(f: &Field, base: &[u8]) -> bool
+    ensures result ==> f.length >= base.len()
+{
     f.length >= base.len()
         && same(&f.path, 0, &base, 0, base.len())
-        && (f.length == base.len() || f.path[base.len()] == 46)
+        && (f.length == base.len() || (base.len() < f.path.len() && f.path[base.len()] == 46))
 }
 pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool {
     let key_nexus_lane_count = b"nexus.lane_count";
@@ -424,14 +468,14 @@ pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool {
     if item.kind != 0 || !item.array_table {
         return false;
     }
-    if is_lane && catalog.active == 1 && catalog.lane_rows > 0 {
+    if is_lane && catalog.active == 1 && catalog.lane_rows > 0 && catalog.lane_rows <= 1024 {
         let at = catalog.lane_rows - 1;
         let mut row = lane_at(&catalog.lanes, at);
         let ok = lane_setting(&data, &item, prefix + 1, &mut row);
         put_lane(&mut catalog.lanes, at, row);
         return ok;
     }
-    if is_space && catalog.active == 2 && catalog.space_rows > 0 {
+    if is_space && catalog.active == 2 && catalog.space_rows > 0 && catalog.space_rows <= 1024 {
         let at = catalog.space_rows - 1;
         let mut row = space_at(&catalog.spaces, at);
         let ok = space_setting(&data, &item, prefix + 1, &mut row);
@@ -441,9 +485,13 @@ pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool {
     false
 }
 fn equal_names(data: &[u8], a: Span, b: Span) -> bool {
-    size(a) == size(b) && same(&data, a.start, &data, b.start, size(a))
+    a.start <= a.end && b.start <= b.end && size(a) == size(b) && same(&data, a.start, &data, b.start, size(a))
 }
-fn geometry(data: &[u8], c: &mut Catalog) -> bool {
+fn geometry(data: &[u8], c: &mut Catalog) -> bool
+    ensures result ==> 1 <= c.lane_rows <= 1024 && 1 <= c.space_rows <= 1024
+    ensures old(c).lane_rows > 1024 ==> !result && c == old(c)
+{
+    if c.space_rows > 1024 || c.lane_rows > 1024 { return false; }
     let key_universal = b"universal";
 
     let implicit_spaces = c.space_rows == 0;
@@ -458,10 +506,11 @@ fn geometry(data: &[u8], c: &mut Catalog) -> bool {
     }
     let mut i: usize = 0;
     while i < c.space_rows
+        invariant 1 <= c.space_rows <= 1024 && 1 <= c.lane_rows <= 1024
         decreases c.space_rows - i
     {
         let row = space_at(&c.spaces, i);
-        if row.alias.end > data.len() { return false; }
+        if !retained(row.alias, data.len()) { return false; }
         let universal = implicit_spaces || eq_text(&data, row.alias, &key_universal);
         if !implicit_spaces && size(row.alias) == 0 {
             return false;
@@ -482,6 +531,7 @@ fn geometry(data: &[u8], c: &mut Catalog) -> bool {
         }
         let mut j: usize = 0;
         while j < i
+            invariant i < 1024
             decreases i - j
         {
             if space_at(&c.spaces, j).id == id
@@ -490,16 +540,17 @@ fn geometry(data: &[u8], c: &mut Catalog) -> bool {
             }
             j += 1;
         }
-        c.spaces.id[i] = id;
+        c.spaces.numbers[3 * i + 2] = id;
         i += 1;
     }
     let mut has_default = false;
     i = 0;
     while i < c.lane_rows
+        invariant 1 <= c.space_rows <= 1024 && 1 <= c.lane_rows <= 1024
         decreases c.lane_rows - i
     {
         let row = lane_at(&c.lanes, i);
-        if row.alias.end > data.len() || row.space.end > data.len() { return false; }
+        if !retained(row.alias, data.len()) || !retained(row.space, data.len()) { return false; }
         if (!implicit_lanes && size(row.alias) == 0) || row.id >= c.count {
             return false;
         }
@@ -528,6 +579,7 @@ fn geometry(data: &[u8], c: &mut Catalog) -> bool {
         }
         let mut j: usize = 0;
         while j < i
+            invariant i < 1024
             decreases i - j
         {
             let earlier = lane_at(&c.lanes, j);
@@ -538,18 +590,27 @@ fn geometry(data: &[u8], c: &mut Catalog) -> bool {
             }
             j += 1;
         }
-        c.lanes.owner[i] = owner;
+        c.lanes.numbers[2 * i + 1] = owner;
         i += 1;
     }
     has_default
 }
-fn leb_size(n: usize) -> usize {
+fn leb_size(n: usize) -> usize
+    ensures 1 <= result <= 3
+{
     if n < 128 { 1 } else if n < 16384 { 2 } else { 3 }
 }
-fn name_size(s: Span, fallback: &[u8]) -> usize {
+fn name_size(s: Span, fallback: &[u8]) -> usize
+    requires s.start <= s.end
+    ensures s.start == s.end ==> result == fallback.len()
+    ensures s.start < s.end ==> result as int == s.end - s.start
+{
     if size(s) == 0 { fallback.len() } else { size(s) }
 }
-fn row_size(s: Span, lane_row: bool) -> usize {
+fn row_size(s: Span, lane_row: bool) -> usize
+    requires s.start <= s.end && s.end - s.start <= 512
+    ensures result <= 584
+{
     let key_default = b"default";
     let key_universal = b"universal";
 
@@ -561,13 +622,25 @@ struct RowBytes {
     bytes: [u8; 640],
     pos: usize,
 }
-fn octet(w: &mut RowBytes, x: u8) {
+fn octet(w: &mut RowBytes, x: u8)
+    requires w.pos < 640
+    ensures w.pos == old(w).pos + 1
+{
     w.bytes[w.pos] = x;
     w.pos += 1;
 }
-fn length(w: &mut RowBytes, n: usize) {
+// Three base-128 digits cover every row and the largest table.
+fn length(w: &mut RowBytes, n: usize)
+    requires w.pos <= 637 && n < 2097152
+    ensures old(w).pos < w.pos && w.pos <= old(w).pos + 3
+{
+    let start = w.pos;
     let mut x = n;
     while x >= 128
+        invariant start <= 637 && start <= w.pos && w.pos <= start + 2
+        invariant w.pos == start ==> x < 2097152
+        invariant w.pos == start + 1 ==> x < 16384
+        invariant w.pos == start + 2 ==> x < 128
         decreases x
     {
         octet(&mut w, (x as% u8) | 128);
@@ -575,10 +648,15 @@ fn length(w: &mut RowBytes, n: usize) {
     }
     octet(&mut w, x as u8);
 }
-fn word(w: &mut RowBytes, n: u64, bytes: usize) {
+fn word(w: &mut RowBytes, n: u64, bytes: usize)
+    requires bytes <= 8 && w.pos + bytes <= 640
+    ensures w.pos == old(w).pos + bytes
+{
+    let start = w.pos;
     let mut x = n;
     let mut i: usize = 0;
     while i < bytes
+        invariant i <= bytes && bytes <= 8 && start + bytes <= 640 && w.pos == start + i
         decreases bytes - i
     {
         octet(&mut w, x as% u8);
@@ -586,19 +664,30 @@ fn word(w: &mut RowBytes, n: u64, bytes: usize) {
         i += 1;
     }
 }
-fn name_field(w: &mut RowBytes, data: &[u8], s: Span, fallback: &[u8]) {
+fn name_field(w: &mut RowBytes, data: &[u8], s: Span, fallback: &[u8])
+    requires kept(s, data.len() as int) && fallback.len() <= 9 && w.pos <= 122
+    ensures w.pos <= old(w).pos + 518
+{
+    let start = w.pos;
     let n = name_size(s, &fallback);
     length(&mut w, leb_size(n) + n);
     length(&mut w, n);
     let mut i: usize = 0;
     while i < n
+        invariant i <= n && n <= 512 && start <= 122 && w.pos <= start + 6 + i
+        invariant kept(s, data.len() as int)
+        invariant s.start == s.end ==> n == fallback.len()
+        invariant s.start < s.end ==> n == s.end - s.start
         decreases n - i
     {
         octet(&mut w, if size(s) == 0 { fallback[i] } else { data[s.start + i] });
         i += 1;
     }
 }
-fn lane_bytes(w: &mut RowBytes, data: &[u8], row: Lane) {
+fn lane_bytes(w: &mut RowBytes, data: &[u8], row: Lane)
+    requires w.pos == 0 && kept(row.alias, data.len() as int)
+    ensures w.pos <= 640
+{
     let key_default = b"default";
 
     length(&mut w, row_size(row.alias, true));
@@ -622,14 +711,19 @@ fn lane_bytes(w: &mut RowBytes, data: &[u8], row: Lane) {
     // None for confidential/scheduler/settlement-buffer, and an empty consensus metadata map.
     let tail = b"\x01\x00\x01\x00\x01\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
     let mut i: usize = 0;
+    let body = w.pos;
     while i < tail.len()
+        invariant i <= 36 && body <= 560 && w.pos == body + i
         decreases tail.len() - i
     {
         octet(&mut w, tail[i]);
         i += 1;
     }
 }
-fn space_bytes(w: &mut RowBytes, data: &[u8], row: Space) {
+fn space_bytes(w: &mut RowBytes, data: &[u8], row: Space)
+    requires w.pos == 0 && kept(row.alias, data.len() as int)
+    ensures w.pos <= 640
+{
     let key_universal = b"universal";
     length(&mut w, row_size(row.alias, false));
     octet(&mut w, 8);
@@ -638,24 +732,28 @@ fn space_bytes(w: &mut RowBytes, data: &[u8], row: Space) {
     octet(&mut w, 4);
     word(&mut w, row.faults as u64, 4);
 }
-fn encode_table(state: &mut blake2::Stream, data: &[u8], c: &Catalog, lanes: bool) -> bool {
+fn encode_table(state: &mut blake2::Stream, data: &[u8], c: &Catalog, lanes: bool) -> bool
+    requires c.lane_rows <= 1024 && c.space_rows <= 1024
+{
     let n = if lanes { c.lane_rows } else { c.space_rows };
     let mut order = [0u16; 1024];
     let mut keys = [0u64; 1024];
     let mut i: usize = 0;
     let mut length_bytes: usize = 8;
     while i < n
+        invariant i <= n && n <= 1024 && length_bytes <= 8 + 587 * i
+        invariant forall |k: int| 0 <= k < 1024 ==> order[k] < 1024
         decreases n - i
     {
-        let size = if lanes {
-            row_size(lane_at(&c.lanes, i).alias, true)
-        } else {
-            row_size(space_at(&c.spaces, i).alias, false)
-        };
+        let alias = if lanes { lane_at(&c.lanes, i).alias } else { space_at(&c.spaces, i).alias };
+        if !retained(alias, data.len()) { return false; }
+        let size = row_size(alias, lanes);
         length_bytes += leb_size(size) + size;
         keys[i] = if lanes { lane_at(&c.lanes, i).id as u64 } else { space_at(&c.spaces, i).id };
         let mut j = i;
         while j > 0 && keys[order[j - 1] as usize] > keys[i]
+            invariant j <= i && i < 1024
+            invariant forall |k: int| 0 <= k < 1024 ==> order[k] < 1024
             decreases j
         {
             order[j] = order[j - 1];
@@ -677,14 +775,20 @@ fn encode_table(state: &mut blake2::Stream, data: &[u8], c: &Catalog, lanes: boo
     }
     i = 0;
     while i < n
+        invariant n <= 1024
+        invariant forall |k: int| 0 <= k < 1024 ==> order[k] < 1024
         decreases n - i
     {
         out.pos = 0;
         let at = order[i] as usize;
         if lanes {
-            lane_bytes(&mut out, &data, lane_at(&c.lanes, at));
+            let row = lane_at(&c.lanes, at);
+            if !retained(row.alias, data.len()) { return false; }
+            lane_bytes(&mut out, &data, row);
         } else {
-            space_bytes(&mut out, &data, space_at(&c.spaces, at));
+            let row = space_at(&c.spaces, at);
+            if !retained(row.alias, data.len()) { return false; }
+            space_bytes(&mut out, &data, row);
         }
         let wrote = blake2::update(&mut state, &out.bytes, 0, out.pos);
         if !wrote {
@@ -697,17 +801,25 @@ fn encode_table(state: &mut blake2::Stream, data: &[u8], c: &Catalog, lanes: boo
 pub fn resume(prefix: &Prefix) -> blake2::Stream {
     prefix.state
 }
+// The stock tables are written out, so this prefix cannot be refused. The test
+// `stock_bytes_match_the_general_encoder` ties them to `encode_table`.
 pub fn default_prefix() -> Prefix {
-    let mut empty = new();
-    let bytes = [0u8; 0];
-    let selected = policy_prefix(&bytes, &mut empty);
-    match selected {
-        Some(p) => p,
-        None => {
-            assert false;
-            Prefix { state: blake2::start() }
-        }
-    }
+    let lanes = b"iroha:nexus:configured-lane-catalog:v1\x00\x04\x01\x00\x00\x00\x54\x01\x00\x00\x00\x00\x00\x00\x00\x4b\x02\x01\x00\x05\x04\x00\x00\x00\x00\x08\x07\x64\x65\x66\x61\x75\x6c\x74\x05\x04\x00\x00\x00\x00\x09\x08\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00\x01\x00\x01\x00\x01\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00";
+    let mut cat = blake2::start();
+    let lanes_ok = blake2::update(&mut cat, &lanes, 0, lanes.len());
+    assert lanes_ok;
+    let mut digest = blake2::finish(&cat);
+    digest[31] |= 1;
+    let head = b"iroha:nexus:consensus-policy:v1\x00\x01\x01\x20";
+    let spaces = b"\x22\x01\x00\x00\x00\x00\x00\x00\x00\x19\x08\x00\x00\x00\x00\x00\x00\x00\x00\x0a\x09\x75\x6e\x69\x76\x65\x72\x73\x61\x6c\x04\x01\x00\x00\x00";
+    let mut prefix = blake2::start();
+    let head_ok = blake2::update(&mut prefix, &head, 0, head.len());
+    assert head_ok;
+    let hash_ok = blake2::update(&mut prefix, &digest, 0, 32);
+    assert hash_ok;
+    let spaces_ok = blake2::update(&mut prefix, &spaces, 0, spaces.len());
+    assert spaces_ok;
+    Prefix { state: prefix }
 }
 pub fn policy_prefix(data: &[u8], catalog: &mut Catalog) -> Option<Prefix> {
     // Geometry materializes implicit defaults in the same bounded columns as explicit rows.
@@ -719,7 +831,9 @@ pub fn policy_prefix(data: &[u8], catalog: &mut Catalog) -> Option<Prefix> {
     catalog.space_rows = spaces;
     selected
 }
-fn validate_and_encode(data: &[u8], catalog: &mut Catalog) -> Option<Prefix> {
+fn validate_and_encode(data: &[u8], catalog: &mut Catalog) -> Option<Prefix>
+    ensures old(catalog).lane_rows > 1024 ==> result == None && catalog == old(catalog)
+{
     let valid = geometry(&data, &mut catalog);
     if !valid {
         return None;
@@ -741,6 +855,7 @@ fn validate_and_encode(data: &[u8], catalog: &mut Catalog) -> Option<Prefix> {
     if init && lane_hash && spaces { Some(Prefix { state: prefix }) } else { None }
 }
 
+#[contract_model("sha256:58d0b2647372afa54f862bfd0a586478fa4d51e47f4007a898260f773a019ffe")]
 fn test_prefix(source: &[u8]) -> Option<[u8; 32]> {
     let mut c = new();
     begin_source(&mut c);
@@ -803,17 +918,23 @@ fn conflicting_ownership_and_invalid_storage_geometry_refuse() {
     assert a == None && b == None && c == None && d == None && e == None;
 }
 
-#[test]
-fn reading_an_implicit_catalog_twice_preserves_the_source_geometry() {
+#[contract_model("sha256:52290917d45531b495f87d400b1ba9cae1593ed765a7f902ff85c9c7d1e3bcf4")]
+fn implicit_catalog_reads_agree() -> bool {
     let mut c = new();
     let bytes = [0u8; 0];
     let first = policy_prefix(&bytes, &mut c);
     let second = policy_prefix(&bytes, &mut c);
-    assert first != None && first == second && c.lane_rows == 0 && c.space_rows == 0;
+    first != None && first == second && c.lane_rows == 0 && c.space_rows == 0
 }
 
 #[test]
-fn a_truncated_original_source_refuses_before_hashing_the_alias() {
+fn reading_an_implicit_catalog_twice_preserves_the_source_geometry() {
+    let agree = implicit_catalog_reads_agree();
+    assert agree;
+}
+
+#[contract_model("sha256:2d6f0dbacb9143ea9faec7f32b5b79afab44066dc6b0808e64884591740e293b")]
+fn truncated_source_refuses() -> bool {
     let bytes = b"[[nexus.lane_catalog]]\nalias='orders'";
     let mut c = new();
     let mut cursor = toml_reader::cursor(0, bytes.len());
@@ -823,5 +944,29 @@ fn a_truncated_original_source_refuses_before_hashing_the_alias() {
     let valid_name = match name { Some(f) => field(&bytes, &f, &mut c), None => false };
     let missing = [0u8; 0];
     let rejected = policy_prefix(&missing, &mut c);
-    assert valid_header && valid_name && rejected == None;
+    valid_header && valid_name && rejected == None
+}
+
+#[test]
+fn a_truncated_original_source_refuses_before_hashing_the_alias() {
+    let refused = truncated_source_refuses();
+    assert refused;
+}
+
+#[contract_model("sha256:686fdaf1e0b8a742e43cf5891b06000c2c7cb0b5dcb39ae536f259b138d40184")]
+fn stock_bytes_match() -> bool {
+    let mut c = new();
+    let bytes = [0u8; 0];
+    let stock = default_prefix();
+    let general = policy_prefix(&bytes, &mut c);
+    match general {
+        Some(encoded) => blake2::finish(&encoded.state) == blake2::finish(&stock.state),
+        None => false,
+    }
+}
+
+#[test]
+fn stock_bytes_match_the_general_encoder() {
+    let same = stock_bytes_match();
+    assert same;
 }

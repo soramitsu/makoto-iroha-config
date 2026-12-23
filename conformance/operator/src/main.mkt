@@ -25,7 +25,7 @@ fn endpoint(a: &profile_address::Address)
     bytes(&a.ip, 16);
 }
 fn main() -> u8
-    uses io
+    uses alloc, env, fs, io
 {
     let mut path = [0u8; 4096];
     let n = os_arg(1, &mut path);

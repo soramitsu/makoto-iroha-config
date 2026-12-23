@@ -4,6 +4,17 @@ The `handshake_config` module implements the numeric policy for the SoraNet admi
 
 The observer transport uses the same puzzle bounds and validates the effective ticket lifetime before it starts a SoraNet session. The operator profile supplies the effective lifetime after the skew limit has been applied. Nodes reading the three original timer settings can call `ticket_window` before building a profile.
 
+## Makoto 0.2
+
+This package uses `makoto-linear/4` and the 0.2 service versions of
+`iroha_config_base`, `toml` and `zeroize`. The library requires `fs` for
+reading source files and `io` for the two bounded scratch buffers in
+`read` and `read_policy`. The wipe is pure. The operator and Nexus probes
+also use `env` to read command-line arguments.
+
+`kamotsu check` accepts every proof. The comparisons with Rust described below
+were run on the 0.1 source and have not been repeated for this version.
+
 ## Stock observer configuration
 
 `operator_profile::read(path, length, remote_key)` reads the public profile inputs from a custom stock configuration with `sumeragi.role = "observer"`. It resolves the entire `extends` graph, picks the remote by exact 48-byte BLS-normal key, validates each public key, and returns the configured endpoints, genesis signer and hash, case-sensitive chain label, relay and gossip behavior, confidential verifier, admission policy and idle timeout. The stock node's checked and plain socket address forms are supported. The genesis identity can be an inline checked literal or a 75-byte LF-terminated identity file, resolved against its declaring source. Set exactly one of `genesis.expected_hash` and `genesis.expected_hash_file`.

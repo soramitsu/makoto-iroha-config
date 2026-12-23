@@ -20,24 +20,23 @@ struct Space {
     id: u64,
     faults: u32,
 }
+// Each row's columns of one type sit side by side. `lane_at`, `put_lane`, `space_at`
+// and `put_space` are the only readers of this layout.
 struct LaneRows {
-    alias_start: [usize; 1024],
-    alias_end: [usize; 1024],
-    space_start: [usize; 1024],
-    space_end: [usize; 1024],
+    // alias start and end, then data space start and end
+    names: [usize; 4096],
     id: [u32; 1024],
-    shard: [u64; 1024],
-    owner: [u64; 1024],
+    // shard, then owner
+    numbers: [u64; 2048],
     visibility: [u8; 1024],
 }
 struct SpaceRows {
-    alias_start: [usize; 1024],
-    alias_end: [usize; 1024],
-    derived: [u64; 1024],
+    // alias start and end
+    names: [usize; 2048],
+    // derived id, declared id, then the accepted id
+    numbers: [u64; 3072],
     has_derived: [bool; 1024],
-    declared: [u64; 1024],
     has_declared: [bool; 1024],
-    id: [u64; 1024],
     faults: [u32; 1024],
 }
 /// Original source spans for the current configuration layers. They never escape the graph reader.
@@ -56,13 +55,162 @@ pub struct Catalog {
 pub struct Prefix {
     state: blake2::Stream,
 }
-pub fn resume(prefix: &Prefix) -> blake2::Stream;
+/// The hash state a prefix continues from.
+pub spec fn continuation(prefix: Prefix) -> blake2::Stream {
+    prefix.state
+}
+pub spec fn prefix_at(state: blake2::Stream) -> Prefix {
+    Prefix { state: state }
+}
+pub fn resume(prefix: &Prefix) -> blake2::Stream
+    ensures result == continuation(prefix);
 /// Stock default lane zero and universal data space with the same encoding as explicit rows.
-pub fn default_prefix() -> Prefix;
+#[contract_model("sha256:d8f0ea2795a8b0bade7d9d94be9c59e4a1b7c994756ef95e8893088dbc8406c0")]
+pub fn default_prefix() -> Prefix
+    ensures blake2::absorbed(continuation(result)) == 102;
 /// Start from the stock default namespace; explicit arrays replace their inherited array.
-pub fn new() -> Catalog;
-pub fn begin_source(catalog: &mut Catalog);
+pub fn new() -> Catalog
+    ensures result == unread();
+pub fn begin_source(catalog: &mut Catalog)
+    ensures catalog.active == 0 && !catalog.new_lanes && !catalog.new_spaces
+    ensures catalog.lanes == old(catalog).lanes && catalog.spaces == old(catalog).spaces
+    ensures catalog.lane_rows == old(catalog).lane_rows && catalog.space_rows == old(catalog).space_rows
+    ensures catalog.count == old(catalog).count;
 /// Process one source field. Unsupported catalog layouts refuse the complete profile.
-pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool;
+#[contract_model("sha256:4b6508e52fb9383e150b7f033ad52a1664d7396e4a73acf4db8c7b41989f4d71")]
+pub fn field(data: &[u8], item: &Field, catalog: &mut Catalog) -> bool
+    // Every catalog name has at least 16 bytes.
+    ensures item.length < 16 && item.kind == 0 ==> result && catalog == old(catalog);
 /// Validate and encode the sorted configured lane and data space catalogs using the same original source arena passed to field.
-pub fn policy_prefix(data: &[u8], catalog: &mut Catalog) -> Option<Prefix>;
+#[contract_model("sha256:b48a4bde9e19a6f0c83bdc4a546f211f421b586ea8af8851f721d606cc69f283")]
+pub fn policy_prefix(data: &[u8], catalog: &mut Catalog) -> Option<Prefix>
+    ensures old(catalog).lane_rows > 1024 ==> result == None && catalog == old(catalog);
+
+/// Policy hash state after the stock catalogs: the domain and version, the marked
+/// BLAKE2b-256 hash of the stock lane table, then the stock data space table.
+pub spec fn stock_stream() -> blake2::Stream {
+    blake2::stream_holding([
+        0x656e3a61686f7269, 0x736e6f633a737578, 0x6f702d7375736e65, 0x0031763a7963696c,
+        0x8461f2a0b5200101, 0xad2aa7ecbd89e49c, 0x241fa90f5e6dd822, 0x733d4eccf9ac45c8,
+        0x0000000122fd9644, 0x0000081900000000, 0x090a000000000000, 0x6173726576696e75,
+        0x000000000001046c, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    ], 102)
+}
+
+spec fn unread() -> Catalog {
+    Catalog {
+        lanes: LaneRows {
+            names: [0usize; 4096],
+            id: [0u32; 1024],
+            numbers: [0u64; 2048],
+            visibility: [0u8; 1024],
+        },
+        spaces: SpaceRows {
+            names: [0usize; 2048],
+            numbers: [0u64; 3072],
+            has_derived: [false; 1024],
+            has_declared: [false; 1024],
+            faults: [0u32; 1024],
+        },
+        lane_rows: 0,
+        space_rows: 0,
+        count: 1,
+        active: 0,
+        new_lanes: false,
+        new_spaces: false,
+    }
+}
+// Part way through a source that replaces both arrays.
+spec fn replacing() -> Catalog {
+    Catalog {
+        lanes: LaneRows {
+            names: [0usize; 4096],
+            id: [0u32; 1024],
+            numbers: [0u64; 2048],
+            visibility: [0u8; 1024],
+        },
+        spaces: SpaceRows {
+            names: [0usize; 2048],
+            numbers: [0u64; 3072],
+            has_derived: [false; 1024],
+            has_declared: [false; 1024],
+            faults: [0u32; 1024],
+        },
+        lane_rows: 0,
+        space_rows: 0,
+        count: 1,
+        active: 2,
+        new_lanes: true,
+        new_spaces: true,
+    }
+}
+// More rows than the tables hold.
+spec fn oversized() -> Catalog {
+    Catalog {
+        lanes: LaneRows {
+            names: [0usize; 4096],
+            id: [0u32; 1024],
+            numbers: [0u64; 2048],
+            visibility: [0u8; 1024],
+        },
+        spaces: SpaceRows {
+            names: [0usize; 2048],
+            numbers: [0u64; 3072],
+            has_derived: [false; 1024],
+            has_declared: [false; 1024],
+            faults: [0u32; 1024],
+        },
+        lane_rows: 1025,
+        space_rows: 0,
+        count: 1,
+        active: 0,
+        new_lanes: false,
+        new_spaces: false,
+    }
+}
+// The implicit default rows are written, and the source counts are kept.
+spec fn materialized() -> Catalog {
+    Catalog {
+        lanes: LaneRows {
+            names: [0usize; 4096],
+            id: [0u32; 1024],
+            numbers: [0u64; 2048].update(0, 0x100000000),
+            visibility: [0u8; 1024],
+        },
+        spaces: SpaceRows {
+            names: [0usize; 2048],
+            numbers: [0u64; 3072],
+            has_derived: [false; 1024],
+            has_declared: [false; 1024],
+            faults: [0u32; 1024].update(0, 1),
+        },
+        lane_rows: 0,
+        space_rows: 0,
+        count: 1,
+        active: 0,
+        new_lanes: false,
+        new_spaces: false,
+    }
+}
+spec fn unrelated() -> Field {
+    Field {
+        path: [0u8; 512].update(0, 120), length: 1,
+        value: Span { start: 0, end: 1 }, kind: 0, array_table: false,
+    }
+}
+
+example new() == unread();
+example new() != replacing();
+example begin_source(replacing() => unread());
+example begin_source(replacing() => replacing()) != ();
+// A field outside both catalogs changes nothing.
+example field(b"1", unrelated(), unread() => unread()) == true;
+example field(b"1", unrelated(), unread() => unread()) != false;
+example resume(prefix_at(blake2::initial_stream())) == blake2::initial_stream();
+example resume(prefix_at(blake2::initial_stream())) != stock_stream();
+// The written-out stock tables and the general encoder reach the same hash state.
+example default_prefix() == prefix_at(stock_stream());
+example default_prefix() != prefix_at(blake2::initial_stream());
+example policy_prefix([], unread() => materialized()) == Some(prefix_at(stock_stream()));
+// A row count outside the tables is refused untouched.
+example policy_prefix([], oversized() => oversized()) != Some(prefix_at(stock_stream()));

@@ -63,7 +63,7 @@ def main(args, work):
     (package / "src/main.mkt").write_bytes((HERE / "driver.mkt").read_bytes())
     (package / "Kamotsu.toml").write_text(
         '[package]\nname="nexus_probe"\nversion="0.1.0"\nedition="2027"\n'
-        '[toolchain]\nmakoto="0.1.0"\n[capabilities]\nio=true\n[dependencies]\n'
+        '[toolchain]\nmakoto = "0.2.0"\nproof_profile = "makoto-linear/4"\n[capabilities]\nenv = true\nfs = true\nalloc = true\nio = true\n[dependencies]\n'
         + "".join(f'{n}={{path={json.dumps(os.path.relpath(base/n, package))}}}\n'
                   for n in ("iroha_config", "norito"))
     )

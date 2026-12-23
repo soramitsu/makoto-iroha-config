@@ -61,3 +61,27 @@ pub fn valid(policy: &Admission) -> bool
             && policy.revocation_store_capacity >= 1
             && policy.revocation_store_capacity <= 65536
             && policy.revocation_store_ttl_secs >= policy.max_future_skew_secs);
+
+// A ticket issued at the edge of the clock window must stay revocable
+// until that window closes. The second policy misses it by one second.
+const NODE_ADMISSION: Admission = Admission {
+    memory_kib: 65536, time_cost: 2, lanes: 1, difficulty: 6,
+    max_future_skew_secs: 300, min_ticket_ttl_secs: 30, ticket_ttl_secs: 300,
+    outbound_mint_capacity: 3, inbound_verify_capacity: 3,
+    revocation_store_capacity: 8192, revocation_store_ttl_secs: 900,
+};
+const SHORT_REVOCATION: Admission = Admission {
+    memory_kib: 65536, time_cost: 2, lanes: 1, difficulty: 6,
+    max_future_skew_secs: 300, min_ticket_ttl_secs: 30, ticket_ttl_secs: 300,
+    outbound_mint_capacity: 3, inbound_verify_capacity: 3,
+    revocation_store_capacity: 8192, revocation_store_ttl_secs: 299,
+};
+
+example defaults() == NODE_ADMISSION;
+example defaults() != SHORT_REVOCATION;
+example puzzle(131072, 8, 16, 32) == true;
+example puzzle(131072, 8, 16, 33) != true;
+example ticket_window(300, 30, 300) == true;
+example ticket_window(300, 30, 30) != true;
+example valid(NODE_ADMISSION) == true;
+example valid(SHORT_REVOCATION) != true;

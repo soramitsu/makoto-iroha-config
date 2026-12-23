@@ -1,7 +1,7 @@
 use operator_profile::PolicyIssue;
 
 fn load(arg: usize, out: &mut [u8]) -> Option<usize>
-    uses io
+    uses env, fs
 {
     let mut path = [0u8; 1024];
     let n = os_arg(arg, &mut path);
@@ -34,7 +34,7 @@ fn load(arg: usize, out: &mut [u8]) -> Option<usize>
 }
 
 
-fn check(bytes: &mut [u8]) -> u8 uses io {
+fn check(bytes: &mut [u8]) -> u8 uses alloc, env, fs, io {
     let got = load(1, &mut bytes);
     let n = match got { Some(v) => v, None => { return 2; } };
     if n <= 40 { return 2; }
@@ -52,7 +52,7 @@ fn check(bytes: &mut [u8]) -> u8 uses io {
     while i < 32 decreases 32 - i { print_uint(hash[i] as u64); println(); i += 1; }
     0
 }
-fn main() -> u8 uses io {
+fn main() -> u8 uses alloc, env, fs, io {
     let status = check(&mut scratch_bytes(16777216));
     status
 }
