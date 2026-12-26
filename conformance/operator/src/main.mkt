@@ -6,6 +6,7 @@ fn word(n: u64)
 }
 fn bytes(data: &[u8], n: usize)
     uses io
+    requires n <= data.len()
 {
     word(n as u64);
     let mut i: usize = 0;
@@ -18,6 +19,7 @@ fn bytes(data: &[u8], n: usize)
 }
 fn endpoint(a: &profile_address::Address)
     uses io
+    requires a.length <= a.host.len()
 {
     word(a.kind as u64);
     bytes(&a.host, a.length);
@@ -46,6 +48,10 @@ fn main() -> u8
             return 2;
         }
     };
+    if v.local.length > v.local.host.len() || v.remote.length > v.remote.host.len()
+        || v.chain_len > v.chain.len() || v.verifier_len > v.verifier.len() {
+        return 2;
+    }
     endpoint(&v.local);
     endpoint(&v.remote);
     bytes(&v.local_key, 48);

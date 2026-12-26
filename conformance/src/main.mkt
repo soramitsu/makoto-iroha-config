@@ -71,6 +71,10 @@ fn main() -> u8
             }
             field += 1;
         }
+        if values[0] > 4294967295 || values[1] > 4294967295
+            || values[2] > 4294967295 || values[3] > 65535 {
+            return 1;
+        }
         let policy = handshake_config::Admission {
             memory_kib: values[0] as u32,
             time_cost: values[1] as u32,
